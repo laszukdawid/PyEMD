@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+from scipy.interpolate import interp1d
 
 from PyEMD import EMD
 
@@ -212,6 +213,22 @@ class EMDTest(unittest.TestCase):
 
         self.assertTrue(np.array_equal(legacy_imfs, optimized_imfs))
         self.assertLess(optimized.find_extrema_calls, legacy.find_extrema_calls)
+
+    def test_linear_spline_matches_interp1d(self):
+        emd = EMD(spline_kind="linear")
+        T = np.linspace(0, 10, 1000)
+        extrema = np.array(
+            [
+                [0.0, 1.5, 3.0, 5.0, 7.5, 10.0],
+                [0.0, 2.0, -1.0, 3.0, 1.0, 4.0],
+            ]
+        )
+
+        _, spline = emd.spline_points(T, extrema)
+        expected_t = T[(T >= extrema[0, 0]) & (T <= extrema[0, -1])]
+        expected = interp1d(extrema[0], extrema[1], kind="linear")(expected_t).astype(emd.DTYPE)
+
+        self.assertTrue(np.array_equal(spline, expected))
 
     def test_max_iteration_flag(self):
         S = np.random.random(200)

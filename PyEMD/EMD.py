@@ -492,7 +492,10 @@ class EMD:
         elif kind == "cubic_hermite":
             return t, cubic_hermite(extrema[0], extrema[1], t)
 
-        elif kind in ["slinear", "quadratic", "linear"]:
+        elif kind == "linear":
+            return T, np.interp(t, extrema[0], extrema[1]).astype(self.DTYPE)
+
+        elif kind in ["slinear", "quadratic"]:
             return T, interp1d(extrema[0], extrema[1], kind=kind)(t).astype(self.DTYPE)
 
         else:
