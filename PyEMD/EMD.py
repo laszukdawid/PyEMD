@@ -120,7 +120,7 @@ class EMD:
         return self.emd(S, T=T, max_imf=max_imf)
 
     def extract_max_min_spline(
-        self, T: np.ndarray, S: np.ndarray
+        self, T: np.ndarray, S: np.ndarray, ext_res: Optional[FindExtremaOutput] = None
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
         Extracts top and bottom envelopes based on the signal,
@@ -146,7 +146,8 @@ class EMD:
         """
 
         # Get indexes of extrema
-        ext_res = self.find_extrema(T, S)
+        if ext_res is None:
+            ext_res = self.find_extrema(T, S)
         max_pos, max_val = ext_res[0], ext_res[1]
         min_pos, min_val = ext_res[2], ext_res[3]
 
@@ -843,7 +844,7 @@ class EMD:
                 nzm = len(indzer)
 
                 if extNo > 2:
-                    max_env, min_env, eMax, eMin = self.extract_max_min_spline(T, imf)
+                    max_env, min_env, eMax, eMin = self.extract_max_min_spline(T, imf, ext_res)
                     mean[:] = 0.5 * (max_env + min_env)
 
                     imf_old = imf.copy()

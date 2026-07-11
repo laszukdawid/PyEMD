@@ -5,6 +5,21 @@ import numpy as np
 from PyEMD import EMD
 
 
+class CountingEMD(EMD):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.find_extrema_calls = 0
+
+    def find_extrema(self, T, S):
+        self.find_extrema_calls += 1
+        return super().find_extrema(T, S)
+
+
+class LegacyCountingEMD(CountingEMD):
+    def extract_max_min_spline(self, T, S, ext_res=None):
+        return super().extract_max_min_spline(T, S)
+
+
 class EMDTest(unittest.TestCase):
     @staticmethod
     def test_default_call_EMD():
@@ -183,6 +198,20 @@ class EMDTest(unittest.TestCase):
 
         close_offset = np.allclose(offset, imfs[2, 1:-1], atol=0.5)
         self.assertTrue(close_offset)
+
+    def test_emd_reuses_extrema_for_envelopes(self):
+        rng = np.random.default_rng(12345)
+        T = np.linspace(0, 2, 400)
+        S = np.sin(17 * 2 * np.pi * T + 0.2) + 0.35 * np.sin(5 * 2 * np.pi * T - 0.1) + 0.03 * rng.normal(size=T.size)
+
+        legacy = LegacyCountingEMD(spline_kind="cubic", MAX_ITERATION=50)
+        optimized = CountingEMD(spline_kind="cubic", MAX_ITERATION=50)
+
+        legacy_imfs = legacy.emd(S, T, max_imf=3)
+        optimized_imfs = optimized.emd(S, T, max_imf=3)
+
+        self.assertTrue(np.array_equal(legacy_imfs, optimized_imfs))
+        self.assertLess(optimized.find_extrema_calls, legacy.find_extrema_calls)
 
     def test_max_iteration_flag(self):
         S = np.random.random(200)
