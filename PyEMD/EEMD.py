@@ -192,14 +192,10 @@ class EEMD:
         # For trial number of iterations perform EMD on a signal
         # with added white noise
         if self.parallel:
-            pool = Pool(processes=self.processes)
-            map_pool = pool.map
+            with Pool(processes=self.processes) as pool:
+                all_IMFs = pool.map(self._trial_update, range(self.trials))
         else:
-            map_pool = map
-        all_IMFs = map_pool(self._trial_update, range(self.trials))
-
-        if self.parallel:
-            pool.close()
+            all_IMFs = map(self._trial_update, range(self.trials))
 
         self._all_imfs = defaultdict(list)
         it = iter if not progress else lambda x: tqdm(x, desc="EEMD", total=self.trials)

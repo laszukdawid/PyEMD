@@ -138,6 +138,7 @@ class CEEMDAN:
 
         if ext_EMD is None:
             from PyEMD import EMD  # fmt: skip
+
             self.EMD = EMD(**kwargs)
         else:
             self.EMD = ext_EMD
@@ -327,9 +328,8 @@ class CEEMDAN:
 
     def _decompose_noise(self) -> List[np.ndarray]:
         if self.parallel:
-            pool = Pool(processes=self.processes)
-            all_noise_EMD = pool.map(self.emd, self.all_noises)
-            pool.close()
+            with Pool(processes=self.processes) as pool:
+                all_noise_EMD = pool.map(self.emd, self.all_noises)
         else:
             all_noise_EMD = [self.emd(noise, max_imf=-1) for noise in self.all_noises]
 
@@ -351,23 +351,23 @@ class CEEMDAN:
 
         # For trial number of iterations perform EMD on a signal
         # with added white noise
-        if self.parallel:
-            pool = Pool(processes=self.processes)
-            map_pool = pool.imap_unordered
-        else:  # Not parallel
-            map_pool = map
-
         self.E_IMF = np.zeros((1, N))
         it = iter if not progress else lambda x: tqdm(x, desc="Decomposing noise", total=self.trials)
 
-        for IMFs in it(map_pool(self._trial_update, range(self.trials))):
-            if self.E_IMF.shape[0] < IMFs.shape[0]:
-                num_new_layers = IMFs.shape[0] - self.E_IMF.shape[0]
-                self.E_IMF = np.vstack((self.E_IMF, np.zeros(shape=(num_new_layers, N))))
-            self.E_IMF[: IMFs.shape[0]] += IMFs
-
         if self.parallel:
-            pool.close()
+            with Pool(processes=self.processes) as pool:
+                map_pool = pool.imap_unordered
+                for IMFs in it(map_pool(self._trial_update, range(self.trials))):
+                    if self.E_IMF.shape[0] < IMFs.shape[0]:
+                        num_new_layers = IMFs.shape[0] - self.E_IMF.shape[0]
+                        self.E_IMF = np.vstack((self.E_IMF, np.zeros(shape=(num_new_layers, N))))
+                    self.E_IMF[: IMFs.shape[0]] += IMFs
+        else:  # Not parallel
+            for IMFs in it(map(self._trial_update, range(self.trials))):
+                if self.E_IMF.shape[0] < IMFs.shape[0]:
+                    num_new_layers = IMFs.shape[0] - self.E_IMF.shape[0]
+                    self.E_IMF = np.vstack((self.E_IMF, np.zeros(shape=(num_new_layers, N))))
+                self.E_IMF[: IMFs.shape[0]] += IMFs
 
         return self.E_IMF / self.trials
 
