@@ -91,4 +91,47 @@ Example: ::
     eemd = EEMD(max_imfs=2)
 
 
+Implementation notes
+--------------------
+
+The following implementation-level optimizations have been benchmarked in the
+project to avoid repeating the same investigations:
+
+- Reusing already detected extrema when constructing EMD envelopes removes one
+  duplicate extrema scan per sift iteration. This keeps the decomposition output
+  identical and measured about 4--8% faster on deterministic 400--4000 sample
+  signals used in local benchmarks.
+- Linear spline envelopes use ``numpy.interp`` instead of constructing a SciPy
+  ``interp1d(kind="linear")`` object for every envelope. This keeps linear
+  interpolation values identical and measured about 30% faster end-to-end for
+  ``spline_kind="linear"`` on a 4000 sample benchmark signal.
+- The special 3-point cubic helper avoids a generic ``numpy.linalg.solve`` for a
+  fixed tridiagonal 3x3 system. The isolated helper benchmark measured about
+  29% faster on the project cubic-3-point benchmark setup, with values matching
+  the previous solve-based implementation within tight numerical tolerance.
+- Replacing repeated ``vstack`` growth in the EMD loop with list accumulation was
+  tested but not kept. It was neutral to slightly faster for small signals and
+  slightly slower for a 4000 sample signal because the algorithm still needs
+  array views for residual and stopping checks.
+- Reworking residual/IMF accumulation can easily change trend and residue
+  behavior. A naive residual reuse attempt failed existing trend/default EMD
+  tests, so this should only be revisited with dedicated equivalence tests.
+- Caching ``spline_kind.lower()``/dispatch was tested but not kept. Direct spline
+  calls improved only about 1--2%, while full EMD was neutral or slower within
+  benchmark noise.
+- Explicit multiprocessing chunk sizes for EEMD were tested but not kept. One
+  medium benchmark showed ``imap_unordered`` chunking about 3% faster, while a
+  heavier benchmark was about 4--5% slower. The variance was high, so the
+  default pool scheduling was retained. Profiling showed lower parent-side pool
+  wait accounting for chunked ``imap_unordered``, but no stable elapsed-time
+  improvement because worker-side EMD and cubic spline construction dominate.
+- EEMD and CEEMDAN pool usage now uses context managers for safer worker cleanup.
+  This is primarily a lifecycle/readability improvement; timing was noisy and is
+  not treated as a guaranteed speedup.
+- SciPy cubic alternatives such as ``interp1d(kind="cubic")`` and
+  ``make_interp_spline(k=3)`` were tested against ``CubicSpline``. They produced
+  matching values for the tested inputs but were slower, so ``CubicSpline``
+  remains the cubic implementation.
+
+
 .. [*] I, the PyEMD's author, will go even a bit further. If one needs such large resolution then the EMD is not suitable for them. The EMD is not robust. Hundreds of iterations make any small difference to be emphasised and potentially leading to a significant change in final decomposition. This is the reason for creating EEMD and CEEMDAN which add small perturbation in a hope that the ensemble provides a robust solution.
