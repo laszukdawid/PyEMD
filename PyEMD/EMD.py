@@ -448,10 +448,15 @@ class EMD:
         min_extrema = np.array([tmin, zmin])
 
         # Make double sure, that each extremum is significant
-        max_dup_idx = np.where(max_extrema[0, 1:] == max_extrema[0, :-1])
-        max_extrema = np.delete(max_extrema, max_dup_idx, axis=1)
-        min_dup_idx = np.where(min_extrema[0, 1:] == min_extrema[0, :-1])
-        min_extrema = np.delete(min_extrema, min_dup_idx, axis=1)
+        max_keep = np.empty(max_extrema.shape[1], dtype=bool)
+        max_keep[:-1] = max_extrema[0, 1:] != max_extrema[0, :-1]
+        max_keep[-1] = True
+        max_extrema = max_extrema[:, max_keep]
+
+        min_keep = np.empty(min_extrema.shape[1], dtype=bool)
+        min_keep[:-1] = min_extrema[0, 1:] != min_extrema[0, :-1]
+        min_keep[-1] = True
+        min_extrema = min_extrema[:, min_keep]
 
         return max_extrema, min_extrema
 

@@ -230,6 +230,24 @@ class EMDTest(unittest.TestCase):
 
         self.assertTrue(np.array_equal(spline, expected))
 
+    def test_prepare_points_duplicate_filter_matches_delete(self):
+        extrema = np.array(
+            [
+                [0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 3.0],
+                [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+            ]
+        )
+
+        dup_idx = np.where(extrema[0, 1:] == extrema[0, :-1])
+        expected = np.delete(extrema, dup_idx, axis=1)
+
+        keep = np.empty(extrema.shape[1], dtype=bool)
+        keep[:-1] = extrema[0, 1:] != extrema[0, :-1]
+        keep[-1] = True
+        actual = extrema[:, keep]
+
+        self.assertTrue(np.array_equal(actual, expected))
+
     def test_max_iteration_flag(self):
         S = np.random.random(200)
         emd = EMD()

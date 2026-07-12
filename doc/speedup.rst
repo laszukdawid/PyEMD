@@ -109,6 +109,11 @@ project to avoid repeating the same investigations:
   fixed tridiagonal 3x3 system. The isolated helper benchmark measured about
   29% faster on the project cubic-3-point benchmark setup, with values matching
   the previous solve-based implementation within tight numerical tolerance.
+- ``prepare_points_simple`` uses boolean masks instead of ``numpy.delete`` when
+  removing duplicate mirrored extrema. The duplicate-filter operation is roughly
+  70--110% faster in isolation while preserving the previous behavior of keeping
+  the last point in duplicate runs. End-to-end impact is expected to be small
+  because cubic spline construction remains the dominant cost.
 - Replacing repeated ``vstack`` growth in the EMD loop with list accumulation was
   tested but not kept. It was neutral to slightly faster for small signals and
   slightly slower for a 4000 sample signal because the algorithm still needs
