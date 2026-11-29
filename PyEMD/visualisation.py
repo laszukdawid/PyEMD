@@ -4,11 +4,11 @@ from scipy.signal import hilbert
 from PyEMD.compact import filt6, pade6
 
 # Visualisation is an optional module. To minimise installation, `matplotlib` is not added
-# by default. Please install extras with `pip install -r requirement-extra.txt`.
+# by default. Install `matplotlib` to use plotting methods.
 try:
-    import pylab as plt
+    import matplotlib.pyplot as plt
 except ImportError:
-    pass
+    plt = None
 
 
 class Visualisation(object):
@@ -42,6 +42,11 @@ class Visualisation(object):
 
         return imfs, residue
 
+    @staticmethod
+    def _require_plt():
+        if plt is None:
+            raise ImportError("matplotlib is required for Visualisation plotting methods.")
+
     def plot_imfs(self, imfs=None, residue=None, t=None, include_residue=True):
         """Plots and shows all IMFs.
 
@@ -49,6 +54,7 @@ class Visualisation(object):
 
         The residual is an optional and can be excluded by setting `include_residue=False`.
         """
+        self._require_plt()
         imfs, residue = self._check_imfs(imfs, residue, include_residue)
 
         num_rows, t_length = imfs.shape
@@ -59,7 +65,7 @@ class Visualisation(object):
         fig, axes = plt.subplots(num_rows, 1, figsize=(self.PLOT_WIDTH, num_rows * self.PLOT_HEIGHT_PER_IMF))
 
         if num_rows == 1:
-            axes = list(axes)
+            axes = [axes]
 
         axes[0].set_title("Time series")
 
@@ -96,6 +102,7 @@ class Visualisation(object):
             The `alpha` values must be in between -0.5 (fully active) and 0.5
             (no filter).
         """
+        self._require_plt()
         if alpha is not None:
             assert -0.5 < alpha < 0.5, "`alpha` must be in between -0.5 and 0.5"
 
@@ -146,6 +153,7 @@ class Visualisation(object):
             return np.array([filt6(row, alpha) for row in inst_freqs])  # Filter freqs
 
     def show(self):
+        self._require_plt()
         plt.show()
 
 

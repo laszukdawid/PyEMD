@@ -63,17 +63,9 @@ class VisTest(unittest.TestCase):
 
     def test_plot_imfs(self):
         vis = Visualisation()
-        with self.assertRaises(AttributeError):
-            vis.plot_imfs()
-
-    # Does not work for Python 2.7 (TravisCI), even with Agg backend
-    # def test_plot_imfs2(self):
-    #     t = np.linspace(0, 1, 50)
-    #     S = t + np.cos(np.cos(4.*t**2))
-    #     emd = EMD()
-    #     emd.emd(S, t)
-    #     vis = Visualisation(emd)
-    #     vis.plot_imfs()
+        with patch("PyEMD.visualisation.plt", MagicMock()):
+            with self.assertRaises(AttributeError):
+                vis.plot_imfs()
 
     def test_calc_instant_phase(self):
         sig = np.arange(10)
@@ -120,8 +112,51 @@ class VisTest(unittest.TestCase):
     def test_plot_instant_freq(self):
         vis = Visualisation()
         t = np.arange(20)
-        with self.assertRaises(AttributeError):
-            vis.plot_instant_freq(t)
+        with patch("PyEMD.visualisation.plt", MagicMock()):
+            with self.assertRaises(AttributeError):
+                vis.plot_instant_freq(t)
+
+    def test_missing_matplotlib_raises_importerror(self):
+        vis = Visualisation()
+        imfs = np.ones((1, 10))
+        with patch("PyEMD.visualisation.plt", None):
+            with self.assertRaises(ImportError):
+                vis.plot_imfs(imfs=imfs, include_residue=False)
+            with self.assertRaises(ImportError):
+                vis.plot_instant_freq(np.arange(10), imfs=imfs)
+            with self.assertRaises(ImportError):
+                vis.show()
+
+    def test_plot_imfs_single_row_non_iterable_axes(self):
+        """plt.subplots(1, 1) returns a single non-iterable Axes instance."""
+
+        class NonIterableAxes:
+            def __init__(self):
+                self.plots = []
+                self.title = None
+                self.ylabel = None
+
+            def set_title(self, title):
+                self.title = title
+
+            def plot(self, x, y):
+                self.plots.append((x, y))
+
+            def set_ylabel(self, label):
+                self.ylabel = label
+
+        t = np.linspace(0, 1, 20)
+        imfs = np.sin(2 * np.pi * t).reshape(1, -1)
+        vis = Visualisation()
+        single_ax = NonIterableAxes()
+
+        with patch("PyEMD.visualisation.plt") as mock_plt:
+            mock_plt.subplots.return_value = (MagicMock(), single_ax)
+            vis.plot_imfs(imfs=imfs, t=t, include_residue=False)
+
+        self.assertEqual(len(single_ax.plots), 1)
+        self.assertEqual(single_ax.title, "Time series")
+        self.assertEqual(single_ax.ylabel, "IMF 1")
 
     def test_calc_instant_freq_high_order(self):
         t = np.linspace(0, 1, 100)
