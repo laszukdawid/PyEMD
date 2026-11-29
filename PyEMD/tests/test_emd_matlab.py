@@ -44,6 +44,20 @@ class EMDMatlabTest(unittest.TestCase):
         self.assertEqual(imfNo, 2, "Expecting 1 IMF")
         self.assertEqual(EXT[0], 3, "Expecting single EXT")
 
+    def test_find_extrema_leading_and_index_one_plateau(self):
+        t = np.arange(6)
+        s_leading = np.array([5, 5, 2, 1, 2, 5])
+        maxPos, maxVal, minPos, minVal, _ = EMD.findExtrema(t, s_leading)
+        self.assertEqual(maxPos.tolist(), [])
+        self.assertEqual(minPos.tolist(), [3])
+
+        t4 = np.arange(4)
+        s_idx1 = np.array([0, 5, 5, 0])
+        maxPos, maxVal, minPos, minVal, _ = EMD.findExtrema(t4, s_idx1)
+        self.assertEqual(maxPos.tolist(), [2])
+        self.assertEqual(maxVal.tolist(), [5])
+        self.assertEqual(minPos.tolist(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
