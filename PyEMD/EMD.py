@@ -480,7 +480,10 @@ class EMD:
         """
 
         kind = self.spline_kind.lower()
-        t = T[(T >= extrema[0, 0]) & (T <= extrema[0, -1])]
+        if extrema[0, 0] <= T[0] and extrema[0, -1] >= T[-1]:
+            t = T
+        else:
+            t = T[(T >= extrema[0, 0]) & (T <= extrema[0, -1])]
 
         if kind == "akima":
             return t, akima(extrema[0], extrema[1], t)
@@ -630,7 +633,7 @@ class EMD:
         # Finds indexes of zero-crossings
         S1, S2 = S[:-1], S[1:]
         indzer = np.nonzero(S1 * S2 < 0)[0]
-        if np.any(S == 0):
+        if not S.all():
             indz = np.nonzero(S == 0)[0]
             if np.any(np.diff(indz) == 1):
                 zer = S == 0
@@ -642,14 +645,15 @@ class EMD:
             indzer = np.sort(np.append(indzer, indz))
 
         # Finds local extrema
-        d = np.diff(S)
+        d = S2 - S1
         d1, d2 = d[:-1], d[1:]
-        sign_change = d1 * d2 < 0
-        indmin = np.nonzero(sign_change & (d1 < 0))[0] + 1
-        indmax = np.nonzero(sign_change & (d1 > 0))[0] + 1
+        ind = np.nonzero(d1 * d2 < 0)[0]
+        d1_ind = d1[ind]
+        indmin = ind[d1_ind < 0] + 1
+        indmax = ind[d1_ind > 0] + 1
 
         # When two or more points have the same value (flat plateaus)
-        if np.any(d == 0):
+        if not d.all():
             bad = d == 0
             dd = np.diff(np.concatenate(([0], bad, [0])))
             debs = np.nonzero(dd == 1)[0]
@@ -739,19 +743,19 @@ class EMD:
         in a significant manner.
         """
         # local max are >0 and local min are <0
-        if np.any(eMax[1] < 0) or np.any(eMin[1] > 0):
+        if (eMax[1].size > 0 and eMax[1].min() < 0) or (eMin[1].size > 0 and eMin[1].max() > 0):
             return False
 
         # Convergence
-        if np.sum(imf_new**2) < 1e-10:
+        if np.dot(imf_new, imf_new) < 1e-10:
             return False
 
         # Precompute values
         imf_diff = imf_new - imf_old
-        imf_diff_sqrd_sum = np.sum(imf_diff * imf_diff)
+        imf_diff_sqrd_sum = np.dot(imf_diff, imf_diff)
 
         # Scaled variance test
-        svar = imf_diff_sqrd_sum / (max(imf_old) - min(imf_old))
+        svar = imf_diff_sqrd_sum / (imf_old.max() - imf_old.min())
         if svar < self.svar_thr:
             self.logger.debug("Scaled variance -- PASSED")
             return True
@@ -762,7 +766,7 @@ class EMD:
             self.logger.debug("Standard deviation -- PASSED")
             return True
 
-        energy_ratio = imf_diff_sqrd_sum / np.sum(imf_old * imf_old)
+        energy_ratio = imf_diff_sqrd_sum / np.dot(imf_old, imf_old)
         if energy_ratio < self.energy_ratio_thr:
             self.logger.debug("Energy ratio -- PASSED")
             return True
@@ -839,6 +843,7 @@ class EMD:
             # Counters
             n = 0  # All iterations for current imf.
             n_h = 0  # counts when |#zero - #ext| <=1
+            ext_res = None
 
             while True:
                 n += 1
@@ -846,7 +851,8 @@ class EMD:
                     self.logger.info("Max iterations reached for IMF. Continuing with another IMF.")
                     break
 
-                ext_res = self.find_extrema(T, imf)
+                if ext_res is None:
+                    ext_res = self.find_extrema(T, imf)
                 max_pos, min_pos, indzer = ext_res[0], ext_res[2], ext_res[4]
                 extNo = len(min_pos) + len(max_pos)
                 nzm = len(indzer)
@@ -857,6 +863,7 @@ class EMD:
 
                     imf_old = imf.copy()
                     imf[:] = imf - mean
+                    ext_res = None
 
                     # Fix number of iterations
                     if self.FIXE:
@@ -866,11 +873,11 @@ class EMD:
                     # Fix number of iterations after number of zero-crossings
                     # and extrema differ at most by one.
                     elif self.FIXE_H:
-                        tmp_residue = self.find_extrema(T, imf)
+                        ext_res = self.find_extrema(T, imf)
                         max_pos, min_pos, ind_zer = (
-                            tmp_residue[0],
-                            tmp_residue[2],
-                            tmp_residue[4],
+                            ext_res[0],
+                            ext_res[2],
+                            ext_res[4],
                         )
                         extNo = len(max_pos) + len(min_pos)
                         nzm = len(ind_zer)
@@ -891,9 +898,6 @@ class EMD:
                         max_pos, _, min_pos, _, ind_zer = ext_res
                         extNo = len(max_pos) + len(min_pos)
                         nzm = len(ind_zer)
-
-                        if imf_old is np.nan:
-                            continue
 
                         f1 = self.check_imf(imf, imf_old, eMax, eMin)
                         f2 = abs(extNo - nzm) < 2

@@ -214,6 +214,28 @@ class EMDTest(unittest.TestCase):
         self.assertTrue(np.array_equal(legacy_imfs, optimized_imfs))
         self.assertLess(optimized.find_extrema_calls, legacy.find_extrema_calls)
 
+    def test_emd_carries_extrema_across_sifting_iterations(self):
+        """Sifting should reuse post-update extrema on the next iteration in both default and FIXE_H modes."""
+        rng = np.random.default_rng(12345)
+        T = np.linspace(0, 2, 400)
+        S = np.sin(17 * 2 * np.pi * T + 0.2) + 0.35 * np.sin(5 * 2 * np.pi * T - 0.1) + 0.03 * rng.normal(size=T.size)
+
+        class SiftCountingEMD(CountingEMD):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.envelope_calls = 0
+
+            def extract_max_min_spline(self, T, S, ext_res=None):
+                self.envelope_calls += 1
+                return super().extract_max_min_spline(T, S, ext_res)
+
+        for kwargs in ({}, {"FIXE_H": 4}):
+            with self.subTest(kwargs=kwargs):
+                emd = SiftCountingEMD(spline_kind="cubic", MAX_ITERATION=50, **kwargs)
+                imfs = emd.emd(S, T, max_imf=3)
+                # At most 1 initial find_extrema per IMF plus 1 per envelope extraction
+                self.assertLessEqual(emd.find_extrema_calls, emd.envelope_calls + imfs.shape[0] + 1)
+
     def test_linear_spline_matches_interp1d(self):
         emd = EMD(spline_kind="linear")
         T = np.linspace(0, 10, 1000)
