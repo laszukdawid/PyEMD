@@ -81,6 +81,26 @@ class IMFTest(unittest.TestCase):
         s3_true = np.array([S[0], 0.78125, S[1], 0.28125, S[2]], dtype=dtype)
         self.assertTrue(np.allclose(s3, s3_true), "Compare cubic 3pts")
 
+    def test_cubic_matches_scipy_cubic_spline(self):
+        from scipy.interpolate import CubicSpline
+
+        rng = np.random.default_rng(12345)
+        for n in (4, 5, 10, 50, 150):
+            for _ in range(10):
+                x = np.cumsum(rng.uniform(0.05, 3.0, size=n))
+                y = rng.normal(scale=10.0, size=n)
+                t = np.linspace(x[0], x[-1], 300)
+
+                expected = CubicSpline(x, y)(t)
+                actual = cubic(x, y, t)
+                self.assertTrue(np.allclose(actual, expected, rtol=1e-12, atol=1e-12))
+
+        # Invalid inputs still raise the same errors via CubicSpline fallback
+        with self.assertRaises(ValueError):
+            cubic(np.array([0.0, 2.0, 1.0, 3.0]), np.array([1.0, 2.0, 3.0, 4.0]), np.linspace(0, 3, 10))
+        with self.assertRaises(ValueError):
+            cubic(np.array([0.0, 1.0, 2.0, 3.0]), np.array([1.0, np.nan, 3.0, 4.0]), np.linspace(0, 3, 10))
+
     @staticmethod
     def _legacy_cubic_spline_3pts(x, y, T):
         x0, x1, x2 = x

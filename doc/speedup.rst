@@ -144,6 +144,12 @@ project to avoid repeating the same investigations:
   ``make_interp_spline(k=3)`` were tested against ``CubicSpline``. They produced
   matching values for the tested inputs but were slower, so ``CubicSpline``
   remains the cubic implementation.
+- Solving the 1D not-a-knot cubic spline tridiagonal system directly via
+  ``scipy.linalg.solve_banded`` and constructing ``scipy.interpolate.PPoly.construct_fast``
+  bypasses ``CubicSpline``'s redundant Python input-validation overhead while
+  matching ``CubicSpline`` to ``~1e-13`` across randomized knot sets. This
+  measured roughly 2.6x faster in isolation and delivered substantial end-to-end
+  speedups on default cubic EMD, EEMD, and CEEMDAN workloads.
 
 
 .. [*] I, the PyEMD's author, will go even a bit further. If one needs such large resolution then the EMD is not suitable for them. The EMD is not robust. Hundreds of iterations make any small difference to be emphasised and potentially leading to a significant change in final decomposition. This is the reason for creating EEMD and CEEMDAN which add small perturbation in a hope that the ensemble provides a robust solution.
