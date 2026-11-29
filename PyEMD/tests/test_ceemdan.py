@@ -203,6 +203,67 @@ class CEEMDANTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             _, _ = ceemdan.get_imfs_and_residue()
 
+    def test_ceemdan_constant_signal_no_nan(self):
+        S = np.full(100, 5.0)
+        ceemdan = CEEMDAN(trials=5, parallel=False)
+        cIMFs = ceemdan(S)
+
+        self.assertEqual(cIMFs.shape, (1, 100))
+        self.assertFalse(np.any(np.isnan(cIMFs)))
+        self.assertTrue(np.allclose(cIMFs[0], S))
+
+    def test_ceemdan_zero_noise_scale_no_nan(self):
+        T = np.linspace(0, 1, 100)
+        S = np.sin(6 * np.pi * T) + 0.5 * np.cos(14 * np.pi * T)
+        ceemdan = CEEMDAN(trials=4, noise_scale=0.0, parallel=False)
+        cIMFs = ceemdan(S, T)
+
+        self.assertFalse(np.any(np.isnan(cIMFs)))
+        self.assertTrue(np.allclose(np.sum(cIMFs, axis=0), S))
+
+    def test_ceemdan_kwargs_do_not_leak_thresholds_to_inner_emd(self):
+        from PyEMD import EMD
+
+        default_emd = EMD()
+        ceemdan = CEEMDAN(range_thr=0.25, total_power_thr=0.5, spline_kind="akima")
+
+        self.assertEqual(ceemdan.range_thr, 0.25)
+        self.assertEqual(ceemdan.total_power_thr, 0.5)
+        self.assertEqual(ceemdan.EMD.range_thr, default_emd.range_thr)
+        self.assertEqual(ceemdan.EMD.total_power_thr, default_emd.total_power_thr)
+        self.assertEqual(ceemdan.EMD.spline_kind, "akima")
+
+    def test_ceemdan_pure_imf_local_mean_is_zero(self):
+        """When a trial's EMD(res, max_imf=1) returns a pure IMF (zero residue omitted), local mean must be 0."""
+        T = np.linspace(0, 1, 200)
+        c1 = np.sin(20 * np.pi * T)
+        c2 = np.sin(4 * np.pi * T)
+        S = c1 + c2
+
+        class PureImfStubEMD:
+            def __init__(self):
+                self._imfs = None
+                self._residue = None
+
+            def emd(self, sig, t=None, max_imf=-1):
+                # Return a pure IMF with zero residue omitted from return value
+                self._imfs = sig.reshape(1, -1).copy()
+                self._residue = np.zeros_like(sig)
+                return self._imfs
+
+            def get_imfs_and_residue(self):
+                return self._imfs, self._residue
+
+        ceemdan = CEEMDAN(trials=3, epsilon=0.0, parallel=False, ext_EMD=PureImfStubEMD())
+        # Override _decompose_noise and _eemd to isolate the main CEEMDAN loop
+        ceemdan._decompose_noise = lambda: [np.zeros((2, S.size)) for _ in range(3)]
+        ceemdan._eemd = lambda s, t=None, max_imf=-1, progress=False: np.array([c1 / np.std(S)])
+        ceemdan.end_condition = lambda s, cimfs, m: cimfs.shape[0] >= 2
+
+        cIMFs = ceemdan(S, T, max_imf=2)
+        # 2nd cIMF should recover c2 (local_mean == 0), NOT 0 (which happened when imfs[-1] returned the IMF itself)
+        self.assertTrue(np.allclose(cIMFs[1], c2))
+
 
 if __name__ == "__main__":
     unittest.main()
