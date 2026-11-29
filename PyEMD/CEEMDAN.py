@@ -11,6 +11,7 @@
 
 import logging
 import os
+from contextlib import ExitStack
 from multiprocessing import Pool
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
@@ -145,6 +146,7 @@ class CEEMDAN:
 
         self.C_IMF = None  # Optional[np.ndarray]
         self.residue = None  # Optional[np.ndarray]
+        self._pool = None
 
     def __call__(
         self, S: np.ndarray, T: Optional[np.ndarray] = None, max_imf: int = -1, progress: bool = False
@@ -153,8 +155,8 @@ class CEEMDAN:
 
     def __getstate__(self) -> Dict:
         self_dict = self.__dict__.copy()
-        if "pool" in self_dict:
-            del self_dict["pool"]
+        for key in ("pool", "_pool", "all_noises", "all_noise_EMD"):
+            self_dict.pop(key, None)
         return self_dict
 
     def generate_noise(self, scale: float, size: Union[int, Sequence[int]]) -> np.ndarray:
@@ -229,51 +231,51 @@ class CEEMDAN:
         # Define all noise
         self.all_noises = self.generate_noise(self.noise_scale, (self.trials, S.size))
 
-        # Decompose all noise and remember 1st's std
-        self.logger.debug("Decomposing all noises")
-        self.all_noise_EMD = self._decompose_noise()
+        with ExitStack() as stack:
+            if self.parallel:
+                self._pool = stack.enter_context(Pool(processes=self.processes))
+            try:
+                # Decompose all noise and remember 1st's std
+                self.logger.debug("Decomposing all noises")
+                self.all_noise_EMD = self._decompose_noise()
 
-        # Create first IMF
-        last_imf = self._eemd(S, T, max_imf=1, progress=progress)[0]
-        res = np.empty(S.size)
+                # Create first IMF
+                last_imf = self._eemd(S, T, max_imf=1, progress=progress)[0]
 
-        all_cimfs = last_imf.reshape((-1, last_imf.size))
-        prev_res = S - last_imf
+                all_cimfs = last_imf.reshape((-1, last_imf.size))
+                prev_res = S - last_imf
 
-        self.logger.debug("Starting CEEMDAN")
-        total = (max_imf - 1) if max_imf != -1 else None
-        it = iter if not progress else lambda x: tqdm(x, desc="cIMF decomposition", total=total)
-        for _ in it(range(self._max_imf)):
-            # Check end condition in the beginning because we've already have 1 IMF
-            if self.end_condition(S, all_cimfs, max_imf):
-                self.logger.debug("End Condition - Pass")
-                break
+                self.logger.debug("Starting CEEMDAN")
+                total = (max_imf - 1) if max_imf != -1 else None
+                it = iter if not progress else lambda x: tqdm(x, desc="cIMF decomposition", total=total)
+                for _ in it(range(self._max_imf)):
+                    # Check end condition in the beginning because we've already have 1 IMF
+                    if self.end_condition(S, all_cimfs, max_imf):
+                        self.logger.debug("End Condition - Pass")
+                        break
 
-            imfNo = all_cimfs.shape[0]
-            beta = self.epsilon * np.std(prev_res)
+                    imfNo = all_cimfs.shape[0]
+                    beta = self.epsilon * np.std(prev_res)
 
-            local_mean = np.zeros(S.size)
-            for trial in range(self.trials):
-                # Skip if noise[trial] didn't have k'th mode
-                noise_imf = self.all_noise_EMD[trial]
-                res = prev_res.copy()
-                if len(noise_imf) > imfNo:
-                    res += beta * noise_imf[imfNo]
+                    trial_inputs = [
+                        (prev_res + beta * noise_imf[imfNo] if len(noise_imf) > imfNo else prev_res, T)
+                        for noise_imf in self.all_noise_EMD
+                    ]
+                    if self._pool is not None:
+                        trial_means = self._pool.map(self._extract_local_mean, trial_inputs)
+                    else:
+                        trial_means = map(self._extract_local_mean, trial_inputs)
 
-                # Extract local mean (residue of 1-IMF decomposition).
-                # Use get_imfs_and_residue() so a pure-IMF signal (zero residue omitted
-                # from imfs) yields a zero local mean instead of imfs[-1].
-                imfs = self.emd(res, T, max_imf=1)
-                if hasattr(self.EMD, "get_imfs_and_residue"):
-                    _, trial_mean = self.EMD.get_imfs_and_residue()
-                else:
-                    trial_mean = imfs[-1]
-                local_mean += trial_mean / self.trials
+                    local_mean = np.zeros(S.size)
+                    for trial_mean in trial_means:
+                        local_mean += trial_mean / self.trials
 
-            last_imf = prev_res - local_mean
-            all_cimfs = np.vstack((all_cimfs, last_imf))
-            prev_res = local_mean.copy()
-        # END of while
+                    last_imf = prev_res - local_mean
+                    all_cimfs = np.vstack((all_cimfs, last_imf))
+                    prev_res = local_mean.copy()
+                # END of while
+            finally:
+                self._pool = None
 
         res = S - np.sum(all_cimfs, axis=0)
         all_cimfs = np.vstack((all_cimfs, res))
@@ -337,8 +339,25 @@ class CEEMDAN:
 
         return False
 
+    def _extract_local_mean(self, args: Tuple[np.ndarray, Optional[np.ndarray]]) -> np.ndarray:
+        """Extract local mean (residue of 1-IMF decomposition) for a single trial."""
+        res, T = args
+        imfs = self.emd(res, T, max_imf=1)
+        if hasattr(self.EMD, "get_imfs_and_residue"):
+            _, trial_mean = self.EMD.get_imfs_and_residue()
+        else:
+            trial_mean = imfs[-1]
+        return trial_mean
+
+    def _eemd_trial(self, args: Tuple[np.ndarray, Optional[np.ndarray], int]) -> np.ndarray:
+        """Run a single EMD trial on an already noise-perturbed signal."""
+        sig, T, max_imf = args
+        return self.emd(sig, T, max_imf=max_imf)
+
     def _decompose_noise(self) -> List[np.ndarray]:
-        if self.parallel:
+        if self._pool is not None:
+            all_noise_EMD = self._pool.map(self.emd, self.all_noises)
+        elif self.parallel:
             with Pool(processes=self.processes) as pool:
                 all_noise_EMD = pool.map(self.emd, self.all_noises)
         else:
@@ -366,17 +385,27 @@ class CEEMDAN:
         # with added white noise
         self.E_IMF = np.zeros((1, N))
         it = iter if not progress else lambda x: tqdm(x, desc="Decomposing noise", total=self.trials)
+        trial_inputs = [
+            (S + self.epsilon * noise_imfs[0] if len(noise_imfs) > 0 else S, T, max_imf)
+            for noise_imfs in self.all_noise_EMD
+        ]
 
-        if self.parallel:
+        if self._pool is not None:
+            results = self._pool.imap(self._eemd_trial, trial_inputs)
+            for IMFs in it(results):
+                if self.E_IMF.shape[0] < IMFs.shape[0]:
+                    num_new_layers = IMFs.shape[0] - self.E_IMF.shape[0]
+                    self.E_IMF = np.vstack((self.E_IMF, np.zeros(shape=(num_new_layers, N))))
+                self.E_IMF[: IMFs.shape[0]] += IMFs
+        elif self.parallel:
             with Pool(processes=self.processes) as pool:
-                map_pool = pool.imap_unordered
-                for IMFs in it(map_pool(self._trial_update, range(self.trials))):
+                for IMFs in it(pool.imap(self._eemd_trial, trial_inputs)):
                     if self.E_IMF.shape[0] < IMFs.shape[0]:
                         num_new_layers = IMFs.shape[0] - self.E_IMF.shape[0]
                         self.E_IMF = np.vstack((self.E_IMF, np.zeros(shape=(num_new_layers, N))))
                     self.E_IMF[: IMFs.shape[0]] += IMFs
         else:  # Not parallel
-            for IMFs in it(map(self._trial_update, range(self.trials))):
+            for IMFs in it(map(self._eemd_trial, trial_inputs)):
                 if self.E_IMF.shape[0] < IMFs.shape[0]:
                     num_new_layers = IMFs.shape[0] - self.E_IMF.shape[0]
                     self.E_IMF = np.vstack((self.E_IMF, np.zeros(shape=(num_new_layers, N))))

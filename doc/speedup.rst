@@ -33,16 +33,16 @@ To explicitly control parallelization::
     # Use specific number of processes
     eemd = EEMD(trials=100, processes=4)
 
-    # Disable parallelization (for reproducibility with seeds or debugging)
+    # Disable parallelization (for debugging or very small workloads)
     eemd = EEMD(trials=100, parallel=False)
 
 .. note::
-    When using ``noise_seed()`` for reproducible results, you must set ``parallel=False``.
-    Parallel execution does not guarantee deterministic ordering of results.
+    Both ``EEMD`` and ``CEEMDAN`` collect trial results in deterministic order, so
+    setting ``noise_seed()`` (or ``seed`` in ``CEEMDAN``) produces identical results
+    under both ``parallel=True`` and ``parallel=False``.
 
 **When to disable parallelization:**
 
-- When you need reproducible results using ``noise_seed()``
 - For very short signals (< 100 samples) where multiprocessing overhead exceeds the benefit
 - For very few trials (< 4) where overhead isn't amortized
 - When debugging or profiling
