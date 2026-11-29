@@ -101,6 +101,13 @@ project to avoid repeating the same investigations:
   duplicate extrema scan per sift iteration. This keeps the decomposition output
   identical and measured about 4--8% faster on deterministic 400--4000 sample
   signals used in local benchmarks.
+- Carrying post-sift extrema across iterations in ``EMD.emd``, vectorizing
+  ``check_imf`` (replacing Python ``max``/``min`` and ``np.sum(a * a)`` with
+  NumPy ``.max()``/``.min()`` and ``np.dot``), tightening
+  ``_find_extrema_simple`` (single ``nonzero`` scan and zero-alloc ``.all()``
+  checks), and short-circuiting ``spline_points`` domain slicing when extrema
+  already cover ``[T[0], T[-1]]`` measured 15--45% faster across EMD scaling
+  benchmarks (500--10,000 samples) and 15--21% faster for EEMD.
 - Linear spline envelopes use ``numpy.interp`` instead of constructing a SciPy
   ``interp1d(kind="linear")`` object for every envelope. This keeps linear
   interpolation values identical and measured about 30% faster end-to-end for
