@@ -82,6 +82,56 @@ class ExtremaTest(unittest.TestCase):
         self.assertEqual(minPos.tolist(), expMinPos)
         self.assertEqual(minVal.tolist(), expMinVal)
 
+    def test_find_extrema_simple_leading_plateau_not_spurious(self):
+        """Leading flat plateau must be skipped rather than wrapping d[-1]."""
+        emd = EMD(extrema_detection="simple")
+
+        t = np.arange(6)
+        s = np.array([5, 5, 2, 1, 2, 5])
+        maxPos, maxVal, minPos, minVal, _ = emd.find_extrema(t, s)
+
+        self.assertEqual(maxPos.tolist(), [])
+        self.assertEqual(maxVal.tolist(), [])
+        self.assertEqual(minPos.tolist(), [3])
+        self.assertEqual(minVal.tolist(), [1])
+
+    def test_find_extrema_simple_plateau_at_index_one(self):
+        """Interior flat plateau starting at index 1 must be detected."""
+        emd = EMD(extrema_detection="simple")
+
+        t = np.arange(4)
+        s = np.array([0, 5, 5, 0])
+        maxPos, maxVal, minPos, minVal, _ = emd.find_extrema(t, s)
+
+        self.assertEqual(maxPos.tolist(), [2])
+        self.assertEqual(maxVal.tolist(), [5])
+        self.assertEqual(minPos.tolist(), [])
+        self.assertEqual(minVal.tolist(), [])
+
+    def test_find_extrema_simple_constant_signal(self):
+        """Completely flat signal has no extrema."""
+        emd = EMD(extrema_detection="simple")
+
+        t = np.arange(5)
+        s = np.array([3, 3, 3, 3, 3])
+        maxPos, maxVal, minPos, minVal, _ = emd.find_extrema(t, s)
+
+        self.assertEqual(maxPos.tolist(), [])
+        self.assertEqual(minPos.tolist(), [])
+
+    def test_find_extrema_simple_leading_interior_trailing_plateaus(self):
+        """Leading and trailing plateaus are ignored while interior plateau is kept."""
+        emd = EMD(extrema_detection="simple")
+
+        t = np.arange(8)
+        s = np.array([5, 5, 0, 3, 3, 0, 2, 2])
+        maxPos, maxVal, minPos, minVal, _ = emd.find_extrema(t, s)
+
+        self.assertEqual(maxPos.tolist(), [4])
+        self.assertEqual(maxVal.tolist(), [3])
+        self.assertEqual(minPos.tolist(), [2, 5])
+        self.assertEqual(minVal.tolist(), [0, 0])
+
     def test_bound_extrapolation_simple(self):
         emd = EMD()
         emd.extrema_detection = "simple"
