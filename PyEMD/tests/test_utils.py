@@ -65,6 +65,40 @@ class MyTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             smallest_inclusive_dtype(np.dtype(np.bool_), 1)
 
+    def test_get_timeline_empty_and_negative(self):
+        t0 = get_timeline(0)
+        self.assertEqual(len(t0), 0)
+        self.assertEqual(t0.dtype, np.int64)
+
+        t0_f32 = get_timeline(0, dtype=np.float32)
+        self.assertEqual(len(t0_f32), 0)
+        self.assertEqual(t0_f32.dtype, np.float32)
+
+        with self.assertRaises(ValueError):
+            get_timeline(-1)
+
+    def test_get_timeline_float16_precision_promotes_to_float32(self):
+        """float16 loses unit-step integer precision past 2048 and must promote to float32."""
+        for n in (3000, 3001):
+            with self.subTest(n=n):
+                T = get_timeline(n, dtype=np.float16)
+                self.assertEqual(len(T), n)
+                self.assertEqual(T.dtype, np.float32)
+                self.assertEqual(T[-1], n - 1)
+                self.assertTrue(np.all(np.diff(T) == 1.0))
+
+        # EMD end-to-end on >2048-sample float16 signal must not fail _normalize_time
+        from PyEMD import EMD
+
+        t_sig = np.linspace(0, 1, 2500)
+        S = (np.sin(20 * np.pi * t_sig) + 0.5 * np.cos(6 * np.pi * t_sig)).astype(np.float16)
+        imfs = EMD().emd(S)
+        self.assertEqual(imfs.shape[1], 2500)
+
+    def test_smallest_inclusive_dtype_no_overflow_warning(self):
+        with np.errstate(over="raise"):
+            self.assertEqual(smallest_inclusive_dtype(np.float16, 1e5), np.float32)
+
 
 if __name__ == "__main__":
     unittest.main()
