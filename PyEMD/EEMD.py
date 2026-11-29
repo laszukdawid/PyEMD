@@ -12,6 +12,7 @@
 import logging
 import os
 from collections import defaultdict
+from contextlib import ExitStack
 from multiprocessing import Pool
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
@@ -197,31 +198,37 @@ class EEMD:
 
         # For trial number of iterations perform EMD on a signal
         # with added white noise
-        if self.parallel:
-            with Pool(processes=self.processes) as pool:
-                all_IMFs = pool.map(self._trial_update, trial_seeds)
-        else:
-            all_IMFs = map(self._trial_update, trial_seeds)
-
         self._all_imfs = defaultdict(list)
         it = iter if not progress else lambda x: tqdm(x, desc="EEMD", total=self.trials)
-        for imfs, trend in it(all_IMFs):
-            # A bit of explanation here.
-            # If the `trend` is not None, that means it was intentionally separated in the decomp process.
-            # This might due to `separate_trends` flag which means that trends are summed up separately
-            # and treated as the last component. Since `proto_eimfs` is a dict, that `-1` is treated literally
-            # and **not** as the *last position*. We can then use that `-1` to always add it as the last pos
-            # in the actual eIMF, which indicates the trend.
-            if trend is not None:
-                self._all_imfs[-1].append(trend)
+        with ExitStack() as stack:
+            if self.parallel:
+                pool = stack.enter_context(Pool(processes=self.processes))
+                all_IMFs = (
+                    pool.imap(self._trial_update, trial_seeds)
+                    if progress
+                    else pool.map(self._trial_update, trial_seeds)
+                )
+            else:
+                all_IMFs = map(self._trial_update, trial_seeds)
 
-            for imf_num, imf in enumerate(imfs):
-                self._all_imfs[imf_num].append(imf)
+            for imfs, trend in it(all_IMFs):
+                # A bit of explanation here.
+                # If the `trend` is not None, that means it was intentionally separated in the decomp process.
+                # This might due to `separate_trends` flag which means that trends are summed up separately
+                # and treated as the last component. Since `proto_eimfs` is a dict, that `-1` is treated literally
+                # and **not** as the *last position*. We can then use that `-1` to always add it as the last pos
+                # in the actual eIMF, which indicates the trend.
+                if trend is not None:
+                    self._all_imfs[-1].append(trend)
+
+                for imf_num, imf in enumerate(imfs):
+                    self._all_imfs[imf_num].append(imf)
 
         # Convert defaultdict back to dict and explicitly rename `-1` position to be {the last value} for consistency.
         self._all_imfs = dict(self._all_imfs)
         if -1 in self._all_imfs:
-            self._all_imfs[len(self._all_imfs)] = self._all_imfs.pop(-1)
+            trends = self._all_imfs.pop(-1)
+            self._all_imfs[len(self._all_imfs)] = trends
 
         for imf_num in self._all_imfs.keys():
             self._all_imfs[imf_num] = np.array(self._all_imfs[imf_num])
