@@ -302,6 +302,20 @@ class CEEMDANTest(unittest.TestCase):
         cIMFs = ceemdan(S, T, max_imf=2, progress=True)
         self.assertTrue(np.allclose(np.sum(cIMFs, axis=0), S, atol=1e-10))
 
+    def test_ceemdan_parallel_matches_sequential_with_seed(self):
+        """Parallel CEEMDAN must match sequential CEEMDAN bit-for-bit when seeded."""
+        T = np.linspace(0, 1, 150)
+        S = np.sin(8 * 2 * np.pi * T) + 0.5 * np.cos(2 * 2 * np.pi * T) + 0.2 * T
+
+        seq = CEEMDAN(trials=8, parallel=False, seed=42)
+        c_seq = seq(S, T, max_imf=3)
+
+        par = CEEMDAN(trials=8, parallel=True, processes=2, seed=42)
+        c_par = par(S, T, max_imf=3)
+
+        self.assertEqual(c_seq.shape, c_par.shape)
+        np.testing.assert_array_equal(c_par, c_seq)
+
 
 if __name__ == "__main__":
     unittest.main()
