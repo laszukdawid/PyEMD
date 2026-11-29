@@ -1,11 +1,12 @@
-import re
+import os
 import sys
 
 
 def bump_type(commit_message: str) -> str:
-    first_line = commit_message.splitlines()[0].lower()
+    lines = commit_message.splitlines()
+    first_line = lines[0].lower() if lines else ""
 
-    if "breaking change" in commit_message.lower() or "!:" in first_line or "!)" in first_line:
+    if "breaking change" in commit_message.lower() or "!:" in first_line:
         return "major"
     if first_line.startswith("feat"):
         return "minor"
@@ -13,7 +14,7 @@ def bump_type(commit_message: str) -> str:
 
 
 def main() -> None:
-    commit_message = sys.argv[1]
+    commit_message = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("COMMIT_MESSAGE", "")
     print(bump_type(commit_message))
 
 

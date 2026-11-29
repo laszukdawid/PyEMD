@@ -7,7 +7,7 @@ on:
       - ci-test
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-n-test:
@@ -43,23 +43,47 @@ jobs:
       pyemd_version: ${{ steps.version.outputs.pyemd_version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
-        id: version
         with:
-          filters: |
-            pyemd_version:
-              - 'pyproject.toml'
-      - name: Check if version is updated
-        if: ${{ steps.version.outputs.pyemd_version ==  'true'}}
-        run: echo "PyEMD version is updated"
-      - name: Check if version is not updated
-        if: ${{ steps.version.outputs.pyemd_version ==  'false'}}
-        run: echo "PyEMD version is not updated"
+          fetch-depth: 2
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check if project.version changed
+        id: version
+        run: |
+          python - <<'EOF'
+          import os
+          import subprocess
+          import tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              curr = tomllib.load(f)["project"]["version"]
+
+          try:
+              prev_raw = subprocess.check_output(
+                  ["git", "show", "HEAD~1:pyproject.toml"],
+                  stderr=subprocess.DEVNULL,
+              )
+              prev = tomllib.loads(prev_raw.decode("utf-8"))["project"]["version"]
+          except (subprocess.CalledProcessError, KeyError):
+              prev = None
+
+          updated = "true" if curr != prev else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"pyemd_version={updated}\n")
+          print(f"Previous version: {prev}, Current version: {curr}, Updated: {updated}")
+          EOF
 
   bump-version:
-    if: ${{ github.actor != 'github-actions[bot]' }}
+    if: ${{ github.actor != 'github-actions[bot]' && needs.version-updated.outputs.pyemd_version != 'true' }}
     runs-on: ubuntu-latest
-    needs: build-n-test
+    needs: [build-n-test, version-updated]
+    permissions:
+      contents: write
+    outputs:
+      bumped: ${{ steps.commit.outputs.bumped }}
+      commit_sha: ${{ steps.commit.outputs.commit_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,11 +101,14 @@ jobs:
       - name: Bump package version
         id: bump
         if: ${{ steps.changes.outputs.code == 'true' }}
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          BUMP=$(python .github/scripts/bump_version.py "${{ github.event.head_commit.message }}")
-          echo "bump=$BUMP" >> $GITHUB_OUTPUT
+          BUMP=$(python .github/scripts/bump_version.py "$COMMIT_MESSAGE")
+          echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
           uv version --bump "$BUMP"
       - name: Commit version bump
+        id: commit
         if: ${{ steps.changes.outputs.code == 'true' }}
         run: |
           git config user.name "github-actions[bot]"
@@ -89,14 +116,18 @@ jobs:
           git add pyproject.toml
           git commit -m "chore: bump package version"
           git push
+          echo "bumped=true" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   deploy:
-    # Run 'deploy' job only if the package version is modified
-    if: needs.version-updated.outputs.pyemd_version == 'true'
-    needs: version-updated
+    # Run 'deploy' job when project.version was updated manually or auto-bumped
+    if: ${{ always() && needs.build-n-test.result == 'success' && (needs.bump-version.result == 'success' || needs.bump-version.result == 'skipped') && (needs.version-updated.outputs.pyemd_version == 'true' || needs.bump-version.outputs.bumped == 'true') }}
+    needs: [build-n-test, version-updated, bump-version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump-version.outputs.commit_sha || github.sha }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -114,23 +145,26 @@ jobs:
           password: ${{ secrets.EMD_PYPI_API_TOKEN }}
 
   create-release:
-    # Create GitHub release when version is updated
-    if: needs.version-updated.outputs.pyemd_version == 'true'
-    needs: [version-updated, deploy]
+    # Create GitHub release when version is updated and published
+    if: ${{ always() && needs.deploy.result == 'success' && (needs.version-updated.outputs.pyemd_version == 'true' || needs.bump-version.outputs.bumped == 'true') }}
+    needs: [version-updated, bump-version, deploy]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump-version.outputs.commit_sha || github.sha }}
       - name: Get version
         id: get_version
         run: |
           VERSION=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.get_version.outputs.version }}
+          target_commitish: ${{ needs.bump-version.outputs.commit_sha || github.sha }}
           name: Release v${{ steps.get_version.outputs.version }}
           body: |
             ## PyEMD v${{ steps.get_version.outputs.version }}
