@@ -293,6 +293,33 @@ class EEMDTest(unittest.TestCase):
         e_imfs = eemd(S, max_imf=2, progress=True)
         self.assertEqual(e_imfs.shape[1], S.size)
 
+    def test_eemd_parallel_progress_streams_via_imap(self):
+        """With parallel=True and progress=True, tqdm must receive a streaming iterator (not a materialized list)."""
+        import sys
+        from unittest.mock import patch
+
+        T = np.linspace(0, 1, 100)
+        S = np.sin(6 * np.pi * T) + 0.3 * np.cos(14 * np.pi * T)
+
+        seen_iterables = []
+
+        def fake_tqdm(iterable, **kwargs):
+            seen_iterables.append(iterable)
+            return iterable
+
+        eemd_prog = EEMD(trials=6, parallel=True, processes=2)
+        eemd_prog.noise_seed(123)
+        with patch.object(sys.modules["PyEMD.EEMD"], "tqdm", side_effect=fake_tqdm):
+            res_prog = eemd_prog(S, max_imf=2, progress=True)
+
+        self.assertEqual(len(seen_iterables), 1)
+        self.assertNotIsInstance(seen_iterables[0], list)
+
+        eemd_noprog = EEMD(trials=6, parallel=True, processes=2)
+        eemd_noprog.noise_seed(123)
+        res_noprog = eemd_noprog(S, max_imf=2, progress=False)
+        np.testing.assert_array_equal(res_prog, res_noprog)
+
 
 if __name__ == "__main__":
     unittest.main()
