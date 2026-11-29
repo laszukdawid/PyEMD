@@ -396,6 +396,65 @@ class EMDTest(unittest.TestCase):
         self.assertEqual(t_imfs.shape[0], imfs.shape[0] - 1)
         self.assertTrue(np.array_equal(trend, imfs[-1]))
 
+    def test_emd_preserves_float32_dtype(self):
+        T = np.linspace(0, 1, 150, dtype=np.float32)
+        S = (np.sin(10 * 2 * np.pi * T) + 0.5 * np.cos(3 * 2 * np.pi * T) + 0.3 * T).astype(np.float32)
+        emd = EMD()
+        imfs = emd.emd(S, T)
+        self.assertEqual(imfs.dtype, np.float32)
+        pure_imfs, residue = emd.get_imfs_and_residue()
+        self.assertEqual(pure_imfs.dtype, np.float32)
+        self.assertEqual(residue.dtype, np.float32)
+
+    def test_spline_points_subrange_returns_matching_t_for_all_kinds(self):
+        T = np.linspace(0.0, 10.0, 101)
+        extrema = np.array([[2.0, 4.0, 6.0, 8.0], [1.0, -1.0, 2.0, 0.0]])
+        for kind in ("cubic", "akima", "pchip", "cubic_hermite", "linear", "slinear", "quadratic"):
+            with self.subTest(kind=kind):
+                emd = EMD(spline_kind=kind)
+                t_out, vals = emd.spline_points(T, extrema)
+                self.assertEqual(t_out.shape, vals.shape)
+                self.assertEqual(t_out[0], 2.0)
+                self.assertEqual(t_out[-1], 8.0)
+
+    def test_prepare_points_parabol_single_extremum_and_duplicate_x(self):
+        """prepare_points_parabol handles single max/min, nbsym=0 .size fallback, and duplicate mirrored x."""
+        T = np.linspace(0.0, 4.0, 21)
+        S = np.zeros_like(T)
+
+        # Single interior max & min: must mirror across boundaries to cover [T[0], T[-1]] for cubic splines
+        emd = EMD(extrema_detection="parabol", nbsym=2)
+        max_ext, min_ext = emd.prepare_points_parabol(
+            T, S, np.array([0.5]), np.array([1.0]), np.array([3.5]), np.array([-1.0])
+        )
+        self.assertTrue(np.all(np.diff(max_ext[0]) > 0))
+        self.assertTrue(np.all(np.diff(min_ext[0]) > 0))
+        self.assertLessEqual(max_ext[0, 0], T[0])
+        self.assertGreaterEqual(max_ext[0, -1], T[-1])
+        self.assertLessEqual(min_ext[0, 0], T[0])
+        self.assertGreaterEqual(min_ext[0, -1], T[-1])
+        t_max, s_max = emd.spline_points(T, max_ext)
+        self.assertEqual(len(t_max), len(T))
+        self.assertEqual(len(s_max), len(T))
+
+        # Extremum on T[0] boundary + nbsym=0 empty-slice fallback: deduplicates coincident x
+        for nbsym in (0, 2):
+            emd_b = EMD(extrema_detection="parabol", nbsym=nbsym)
+            max_b, min_b = emd_b.prepare_points_parabol(
+                T, S, np.array([0.0]), np.array([1.0]), np.array([3.0]), np.array([-1.0])
+            )
+            self.assertTrue(np.all(np.diff(max_b[0]) > 0))
+            self.assertTrue(np.all(np.diff(min_b[0]) > 0))
+
+    def test_check_imf_zero_elements_and_constant_imf_old_no_warnings(self):
+        emd = EMD(svar_thr=0.0, std_thr=0.5, energy_ratio_thr=0.5)
+        e_max = np.array([[0.0, 1.0], [1.0, 1.0]])
+        e_min = np.array([[0.0, 1.0], [-1.0, -1.0]])
+        imf_new = np.array([0.0, 1.0, -1.0, 0.0, 1.0])
+        imf_old = np.zeros_like(imf_new)
+        with np.errstate(divide="raise", invalid="raise"):
+            self.assertFalse(emd.check_imf(imf_new, imf_old, e_max, e_min))
+
     def test_max_iteration_flag(self):
         S = np.random.random(200)
         emd = EMD()

@@ -233,7 +233,7 @@ class EMD:
 
         # Left extremum is maximum
         if left_ext_max_type:
-            if (S[0] > min_val[0]) and (np.abs(d_pos) > (max_pos[0] - T[0])):
+            if (S[0] > min_val[0]) and len(max_pos) > 1 and (np.abs(d_pos) > (max_pos[0] - T[0])):
                 # mirror signal to first extrema
                 expand_left_max_pos = 2 * max_pos[0] - max_pos[1 : nbsym + 1]
                 expand_left_min_pos = 2 * max_pos[0] - min_pos[0:nbsym]
@@ -248,7 +248,7 @@ class EMD:
 
         # Left extremum is minimum
         else:
-            if (S[0] < max_val[0]) and (np.abs(d_pos) > (min_pos[0] - T[0])):
+            if (S[0] < max_val[0]) and len(min_pos) > 1 and (np.abs(d_pos) > (min_pos[0] - T[0])):
                 # mirror signal to first extrema
                 expand_left_max_pos = 2 * min_pos[0] - max_pos[0:nbsym]
                 expand_left_min_pos = 2 * min_pos[0] - min_pos[1 : nbsym + 1]
@@ -261,9 +261,9 @@ class EMD:
                 expand_left_max_val = np.append(S[0], max_val[0 : nbsym - 1])
                 expand_left_min_val = min_val[0:nbsym]
 
-        if not expand_left_min_pos.shape:
+        if not expand_left_min_pos.size:
             expand_left_min_pos, expand_left_min_val = min_pos, min_val
-        if not expand_left_max_pos.shape:
+        if not expand_left_max_pos.size:
             expand_left_max_pos, expand_left_max_val = max_pos, max_val
 
         expand_left_min = np.vstack((expand_left_min_pos[::-1], expand_left_min_val[::-1]))
@@ -274,9 +274,9 @@ class EMD:
         d_pos = max_pos[-1] - min_pos[-1]
         right_ext_max_type = d_pos > 0
 
-        # Right extremum is maximum
+        # Right extremum is minimum
         if not right_ext_max_type:
-            if (S[-1] < max_val[-1]) and (np.abs(d_pos) > (T[-1] - min_pos[-1])):
+            if (S[-1] < max_val[-1]) and len(min_pos) > 1 and (np.abs(d_pos) > (T[-1] - min_pos[-1])):
                 # mirror signal to last extrema
                 idx_max = max(0, end_max - nbsym)
                 idx_min = max(0, end_min - nbsym - 1)
@@ -293,7 +293,7 @@ class EMD:
                 expand_right_max_val = np.append(max_val[idx_max:], S[-1])
                 expand_right_min_val = min_val[idx_min:]
 
-        # Right extremum is minimum
+        # Right extremum is maximum
         else:
             if (S[-1] > min_val[-1]) and len(max_pos) > 1 and (np.abs(d_pos) > (T[-1] - max_pos[-1])):
                 # mirror signal to last extremum
@@ -312,9 +312,9 @@ class EMD:
                 expand_right_max_val = max_val[idx_max:]
                 expand_right_min_val = np.append(min_val[idx_min:], S[-1])
 
-        if not expand_right_min_pos.shape:
+        if not expand_right_min_pos.size:
             expand_right_min_pos, expand_right_min_val = min_pos, min_val
-        if not expand_right_max_pos.shape:
+        if not expand_right_max_pos.size:
             expand_right_max_pos, expand_right_max_val = max_pos, max_val
 
         expand_right_min = np.vstack((expand_right_min_pos[::-1], expand_right_min_val[::-1]))
@@ -322,6 +322,18 @@ class EMD:
 
         max_extrema = np.hstack((expand_left_max, max_extrema, expand_right_max))
         min_extrema = np.hstack((expand_left_min, min_extrema, expand_right_min))
+
+        max_keep = np.empty(max_extrema.shape[1], dtype=bool)
+        max_keep[:-1] = max_extrema[0, 1:] != max_extrema[0, :-1]
+        max_keep[-1] = True
+        if not max_keep.all():
+            max_extrema = max_extrema[:, max_keep]
+
+        min_keep = np.empty(min_extrema.shape[1], dtype=bool)
+        min_keep[:-1] = min_extrema[0, 1:] != min_extrema[0, :-1]
+        min_keep[-1] = True
+        if not min_keep.all():
+            min_extrema = min_extrema[:, min_keep]
 
         return max_extrema, min_extrema
 
@@ -501,10 +513,10 @@ class EMD:
             return t, cubic_hermite(extrema[0], extrema[1], t)
 
         elif kind == "linear":
-            return T, np.interp(t, extrema[0], extrema[1]).astype(self.DTYPE)
+            return t, np.interp(t, extrema[0], extrema[1]).astype(self.DTYPE)
 
         elif kind in ["slinear", "quadratic"]:
-            return T, interp1d(extrema[0], extrema[1], kind=kind)(t).astype(self.DTYPE)
+            return t, interp1d(extrema[0], extrema[1], kind=kind)(t).astype(self.DTYPE)
 
         else:
             raise ValueError("No such interpolation method!")
@@ -755,21 +767,26 @@ class EMD:
         imf_diff_sqrd_sum = np.dot(imf_diff, imf_diff)
 
         # Scaled variance test
-        svar = imf_diff_sqrd_sum / (imf_old.max() - imf_old.min())
-        if svar < self.svar_thr:
-            self.logger.debug("Scaled variance -- PASSED")
-            return True
+        imf_old_ptp = imf_old.max() - imf_old.min()
+        if imf_old_ptp > 0:
+            svar = imf_diff_sqrd_sum / imf_old_ptp
+            if svar < self.svar_thr:
+                self.logger.debug("Scaled variance -- PASSED")
+                return True
 
-        # Standard deviation test
-        std = np.sum((imf_diff / imf_new) ** 2)
-        if std < self.std_thr:
-            self.logger.debug("Standard deviation -- PASSED")
-            return True
+        # Standard deviation test (if any element of imf_new is 0, ratio squared contains inf/nan and cannot pass)
+        if imf_new.all():
+            std = np.sum((imf_diff / imf_new) ** 2)
+            if std < self.std_thr:
+                self.logger.debug("Standard deviation -- PASSED")
+                return True
 
-        energy_ratio = imf_diff_sqrd_sum / np.dot(imf_old, imf_old)
-        if energy_ratio < self.energy_ratio_thr:
-            self.logger.debug("Energy ratio -- PASSED")
-            return True
+        imf_old_energy = np.dot(imf_old, imf_old)
+        if imf_old_energy > 0:
+            energy_ratio = imf_diff_sqrd_sum / imf_old_energy
+            if energy_ratio < self.energy_ratio_thr:
+                self.logger.debug("Energy ratio -- PASSED")
+                return True
 
         return False
 
@@ -830,7 +847,7 @@ class EMD:
         # Create arrays
         imfNo = 0
         extNo = -1
-        IMF = np.empty((imfNo, N))  # Numpy container for IMF
+        IMF = np.empty((imfNo, N), dtype=self.DTYPE)  # Numpy container for IMF
         finished = False
 
         while not finished:
