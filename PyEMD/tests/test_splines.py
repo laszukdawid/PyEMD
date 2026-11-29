@@ -150,6 +150,43 @@ class IMFTest(unittest.TestCase):
         s_true = np.array([S[0], 0.5, S[1], 0, S[2], -1, S[3], 2, S[4]], dtype=dtype)
         self.assertTrue(np.allclose(s, s_true), "Comparing SLinear")
 
+    def test_pchip(self):
+        T = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+        S = np.array([0.0, 1.0, 1.0, 3.0, 5.0])
+        t = np.linspace(0.0, 4.0, 41)
+
+        emd = EMD(spline_kind="pchip")
+        t_out, s = emd.spline_points(t, np.array((T, S)))
+        self.assertTrue(np.array_equal(t_out, t))
+        # PCHIP preserves monotonicity on non-decreasing knots
+        self.assertTrue(np.all(np.diff(s) >= -1e-12))
+        self.assertTrue(np.allclose(s, pchip(T, S, t)))
+
+    def test_cubic_hermite(self):
+        T = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+        S = np.array([0.0, 1.0, -1.0, -1.0, 5.0])
+        t = np.arange(9, dtype=np.float64) / 2.0
+
+        emd = EMD(spline_kind="cubic_hermite")
+        t_out, s = emd.spline_points(t, np.array((T, S)))
+        self.assertTrue(np.array_equal(t_out, t))
+        self.assertTrue(np.allclose(s, cubic_hermite(T, S, t)))
+        # Interpolates knot values at integer positions
+        self.assertTrue(np.allclose(s[::2], S))
+
+    def test_all_splines_interpolate_knots(self):
+        """Every supported spline method must pass through all input knot points."""
+        T = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+        S = np.array([0.5, 2.0, -1.5, 1.0, 3.5])
+        t = np.linspace(0.0, 4.0, 9)
+
+        for kind in ("cubic", "akima", "pchip", "cubic_hermite", "linear", "slinear", "quadratic"):
+            with self.subTest(spline_kind=kind):
+                emd = EMD(spline_kind=kind)
+                _, vals = emd.spline_points(t, np.array((T, S)))
+                self.assertEqual(vals.shape, t.shape)
+                self.assertTrue(np.allclose(vals[::2], S, atol=1e-12))
+
 
 if __name__ == "__main__":
     unittest.main()

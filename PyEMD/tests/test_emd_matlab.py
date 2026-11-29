@@ -58,6 +58,35 @@ class EMDMatlabTest(unittest.TestCase):
         self.assertEqual(maxVal.tolist(), [5])
         self.assertEqual(minPos.tolist(), [])
 
+    def test_emd_matlab_reconstruction_modes_and_splines(self):
+        T = np.linspace(0, 2, 200)
+        S = np.sin(10 * 2 * np.pi * T) + 0.5 * np.cos(3 * 2 * np.pi * T) + 0.4 * T
+
+        for cfg in (
+            {"splineKind": "cubic"},
+            {"splineKind": "akima"},
+            {"splineKind": "linear"},
+            {"splineKind": "slinear"},
+            {"FIXE": 4},
+            {"FIXE_H": 3},
+        ):
+            with self.subTest(cfg=cfg):
+                emd = EMD()
+                for k, v in cfg.items():
+                    setattr(emd, k, v)
+                IMF, EXT, ITER, imfNo = emd.emd(emd, S, T)
+                self.assertEqual(len(IMF), imfNo)
+                rec = np.sum([IMF[i] for i in range(imfNo)], axis=0)
+                self.assertTrue(np.allclose(rec, S, atol=1e-10))
+
+    def test_emd_matlab_cubic_spline_3points(self):
+        emd = EMD()
+        T = np.linspace(0, 2, 5)
+        extrema = np.array([[0.0, 1.0, 2.0], [0.0, 1.0, -1.0]])
+        t_out, vals = emd.splinePoints(T, extrema, "cubic")
+        self.assertTrue(np.array_equal(t_out, T))
+        self.assertTrue(np.allclose(vals, [0.0, 0.78125, 1.0, 0.28125, -1.0]))
+
 
 if __name__ == "__main__":
     unittest.main()

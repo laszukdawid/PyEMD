@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -121,3 +122,49 @@ class VisTest(unittest.TestCase):
         t = np.arange(20)
         with self.assertRaises(AttributeError):
             vis.plot_instant_freq(t)
+
+    def test_calc_instant_freq_high_order(self):
+        t = np.linspace(0, 1, 100)
+        freq_hz = 8.0
+        imfs = np.array([np.sin(2 * np.pi * freq_hz * t)])
+        vis = Visualisation()
+        freqs = vis._calc_inst_freq(imfs, t, order=True, alpha=None)
+        self.assertEqual(freqs.shape, imfs.shape)
+        # Interior instantaneous frequency of pure sine matches its frequency
+        self.assertTrue(np.allclose(freqs[0, 15:-15], freq_hz, atol=0.5))
+
+    def test_plot_imfs_and_instant_freq_with_mock_plt(self):
+        t = np.linspace(0, 1, 50)
+        imfs = np.vstack([np.sin(2 * np.pi * 6 * t), np.cos(2 * np.pi * 2 * t)])
+        res = 0.5 * t
+        vis = Visualisation()
+
+        with patch("PyEMD.visualisation.plt", create=True) as mock_plt:
+            axes_3 = [MagicMock(), MagicMock(), MagicMock()]
+            mock_plt.subplots.return_value = (MagicMock(axes=axes_3), axes_3)
+            vis.plot_imfs(imfs=imfs, residue=res, t=t, include_residue=True)
+            mock_plt.subplots.assert_called_once()
+            self.assertEqual(axes_3[0].plot.call_count, 1)
+            self.assertEqual(axes_3[1].plot.call_count, 1)
+            self.assertEqual(axes_3[2].plot.call_count, 1)
+            mock_plt.tight_layout.assert_called_once()
+
+            mock_plt.reset_mock()
+            axes_2 = [MagicMock(), MagicMock()]
+            mock_plt.subplots.return_value = (MagicMock(axes=axes_2), axes_2)
+            vis.plot_instant_freq(t, imfs=imfs, order=True, alpha=0.3)
+            mock_plt.subplots.assert_called_once()
+            self.assertEqual(axes_2[0].plot.call_count, 1)
+            self.assertEqual(axes_2[1].plot.call_count, 1)
+
+            mock_plt.reset_mock()
+            ax_1 = MagicMock()
+            mock_plt.subplots.return_value = (MagicMock(axes=[ax_1]), ax_1)
+            vis.plot_instant_freq(t, imfs=imfs[:1], order=False, alpha=None)
+            self.assertEqual(ax_1.plot.call_count, 1)
+
+            with self.assertRaises(AssertionError):
+                vis.plot_instant_freq(t, imfs=imfs, alpha=0.8)
+
+            vis.show()
+            mock_plt.show.assert_called_once()

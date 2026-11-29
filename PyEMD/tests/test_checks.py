@@ -52,28 +52,37 @@ class TestCase(unittest.TestCase):
         T = [np.linspace(0, i, 200) for i in range(5, 0, -1)]
         S = np.array([list(np.sin(2 * 2 * np.pi * i)) for i in T])
         res = whitenoise_check(S, test_name="apriori")
-        self.assertEqual(type(res), dict or None, "Default data type is dict")
+        self.assertIsInstance(res, dict)
+        self.assertEqual(set(res.keys()), set(range(1, len(S) + 1)))
+        self.assertTrue(all(v in (0, 1) for v in res.values()))
 
     def test_whitenoise_check_apriori_alpha(self):
         """a priori whitenoise_check with custom alpha."""
         T = [np.linspace(0, i, 200) for i in range(5, 0, -1)]
         S = np.array([list(np.sin(2 * 2 * np.pi * i)) for i in T])
         res = whitenoise_check(S, test_name="apriori", alpha=0.99)
-        self.assertEqual(type(res), dict or None, "Default data type is dict")
+        self.assertIsInstance(res, dict)
+        self.assertEqual(set(res.keys()), set(range(1, len(S) + 1)))
+        self.assertTrue(all(v in (0, 1) for v in res.values()))
 
     def test_whitenoise_check_alpha(self):
         """a posteriori whitenoise check with custom alpha value."""
         T = [np.linspace(0, i, 200) for i in range(5, 0, -1)]
         S = np.array([list(np.sin(2 * 2 * np.pi * i)) for i in T])
         res = whitenoise_check(S, alpha=0.9)
-        self.assertEqual(type(res), dict or None, "Default data type is dict")
+        self.assertIsInstance(res, dict)
+        self.assertEqual(set(res.keys()), set(range(1, len(S) + 1)))
+        self.assertTrue(all(v in (0, 1) for v in res.values()))
 
     def test_whitenoise_check_rescaling_imf(self):
         """a posteriori whitenoise check with custom rescaling imf."""
         T = [np.linspace(0, i, 200) for i in range(5, 0, -1)]
         S = np.array([list(np.sin(2 * 2 * np.pi * i)) for i in T])
         res = whitenoise_check(S, rescaling_imf=2)
-        self.assertEqual(type(res), dict or None, "Default data type is dict")
+        self.assertIsInstance(res, dict)
+        self.assertEqual(set(res.keys()), set(range(1, len(S) + 1)))
+        self.assertEqual(res[2], 0)
+        self.assertTrue(all(v in (0, 1) for v in res.values()))
 
     def test_whitenoise_check_nan_values(self):
         """whitenoise check with nan in IMF."""

@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from PyEMD.utils import deduce_common_type, get_timeline, unify_types
+from PyEMD.utils import deduce_common_type, get_timeline, smallest_inclusive_dtype, unify_types
 
 
 class MyTestCase(unittest.TestCase):
@@ -43,6 +43,27 @@ class MyTestCase(unittest.TestCase):
         x, y = unify_types(x, y)
         self.assertEqual(x.dtype, np.float32)
         self.assertEqual(y.dtype, np.float32)
+
+    def test_get_timeline_int8_overflow_promotes(self):
+        T = get_timeline(300, dtype=np.int8)
+        self.assertEqual(len(T), 300)
+        self.assertEqual(T[-1], 299)
+        self.assertEqual(T.dtype, np.uint16)
+
+    def test_smallest_inclusive_dtype_integer_and_float_ranges(self):
+        self.assertEqual(smallest_inclusive_dtype(np.int8, 300), np.uint16)
+        self.assertEqual(smallest_inclusive_dtype(np.int16, 70000), np.uint32)
+        self.assertEqual(smallest_inclusive_dtype(np.uint32, 2**33), np.uint64)
+        with self.assertRaises(ValueError):
+            smallest_inclusive_dtype(np.int64, np.iinfo(np.uint64).max)
+
+        self.assertEqual(smallest_inclusive_dtype(np.float16, 1e5), np.float32)
+        self.assertEqual(smallest_inclusive_dtype(np.float32, 1e40), np.float64)
+        with self.assertRaises(ValueError):
+            smallest_inclusive_dtype(np.float64, np.inf)
+
+        with self.assertRaises(ValueError):
+            smallest_inclusive_dtype(np.dtype(np.bool_), 1)
 
 
 if __name__ == "__main__":

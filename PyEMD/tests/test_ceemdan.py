@@ -264,6 +264,44 @@ class CEEMDANTest(unittest.TestCase):
         # 2nd cIMF should recover c2 (local_mean == 0), NOT 0 (which happened when imfs[-1] returned the IMF itself)
         self.assertTrue(np.allclose(cIMFs[1], c2))
 
+    def test_ceemdan_completeness_parallel_and_uniform(self):
+        """CEEMDAN components must reconstruct the original signal across serial, parallel, and uniform noise."""
+        T = np.linspace(0, 1, 120)
+        S = np.sin(8 * 2 * np.pi * T) + 0.5 * np.cos(2 * 2 * np.pi * T) + 0.3 * T
+
+        for parallel, noise_kind in [(False, "normal"), (True, "normal"), (False, "uniform")]:
+            with self.subTest(parallel=parallel, noise_kind=noise_kind):
+                ceemdan = CEEMDAN(trials=5, parallel=parallel, noise_kind=noise_kind, seed=42)
+                if parallel:
+                    ceemdan.processes = 2
+                cIMFs = ceemdan(S, T, max_imf=3)
+                self.assertEqual(cIMFs.shape[1], S.size)
+                self.assertTrue(np.all(np.isfinite(cIMFs)))
+                self.assertTrue(np.allclose(np.sum(cIMFs, axis=0), S, atol=1e-10))
+
+    def test_ceemdan_end_condition_range_and_power_thresholds(self):
+        T = np.linspace(0, 1, 100)
+        S = np.sin(6 * 2 * np.pi * T)
+        # Small oscillatory residual with >2 extrema so it reaches the range/power threshold checks
+        cIMFs = np.array([S - 0.002 * np.sin(20 * 2 * np.pi * T)])
+
+        ceemdan_range = CEEMDAN(range_thr=0.01, total_power_thr=0.0, parallel=False)
+        self.assertTrue(ceemdan_range.end_condition(S, cIMFs, max_imf=-1))
+
+        ceemdan_power = CEEMDAN(range_thr=0.0, total_power_thr=1.0, parallel=False)
+        self.assertTrue(ceemdan_power.end_condition(S, cIMFs, max_imf=-1))
+
+        ceemdan_cont = CEEMDAN(range_thr=0.0, total_power_thr=0.0, parallel=False)
+        self.assertFalse(ceemdan_cont.end_condition(S, cIMFs, max_imf=-1))
+
+    def test_ceemdan_processes_warning_when_not_parallel_and_progress(self):
+        T = np.linspace(0, 1, 80)
+        S = np.sin(6 * np.pi * T) + 0.3 * np.cos(14 * np.pi * T)
+        with self.assertLogs("PyEMD.CEEMDAN", level="WARNING"):
+            ceemdan = CEEMDAN(trials=4, parallel=False, processes=2, seed=11)
+        cIMFs = ceemdan(S, T, max_imf=2, progress=True)
+        self.assertTrue(np.allclose(np.sum(cIMFs, axis=0), S, atol=1e-10))
+
 
 if __name__ == "__main__":
     unittest.main()
