@@ -21,7 +21,6 @@ requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.12",
     "scipy>=0.19",
-    "pathos>=0.2.1",
     "tqdm>=4.64.0,<5.0",
 ]
 
