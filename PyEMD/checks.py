@@ -18,7 +18,7 @@ def mean_period(data):
 # helper function: find energy of signal/IMF
 def energy(data):
     """Return energy of signal."""
-    return sum(pow(data, 2))
+    return np.sum(np.square(data))
 
 
 # helper function: find IMF significance in 'a priori' test
@@ -106,26 +106,33 @@ def whitenoise_check(IMFs: np.ndarray, test_name: str = "aposteriori", rescaling
     if test_name == "apriori":
         for idx, imf in enumerate(IMFs):
             log_T = math.log(mean_period(imf))
-            energy_density = math.log(energy(imf) / N)
+            imf_energy = energy(imf)
+            energy_density = -math.inf if imf_energy == 0 else math.log(imf_energy / N)
             sig_priori = significance_apriori(energy_density, log_T, N, alpha)
 
             output[idx + 1] = int(sig_priori)
 
     elif test_name == "aposteriori":
-        scaling_imf_mean_period = math.log(mean_period(IMFs[rescaling_imf - 1]))
-        scaling_imf_energy_density = math.log(energy(IMFs[rescaling_imf - 1]) / N)
+        ref_imf = IMFs[rescaling_imf - 1]
+        ref_energy = energy(ref_imf)
+        if ref_energy == 0:
+            logging.getLogger("PyEMD").warning("Detected zero-energy rescaling IMF. Skipping check.")
+            return None
+
+        scaling_imf_mean_period = math.log(mean_period(ref_imf))
+        scaling_imf_energy_density = math.log(ref_energy / N)
 
         k = abs(stats.norm.ppf((1 - alpha) / 2))
-        up_limit = -scaling_imf_mean_period + (k * math.sqrt(2 / N) * math.exp(scaling_imf_mean_period) / 2)
-
-        scaling_factor = math.exp(up_limit)
+        up_limit = -scaling_imf_mean_period + (k * (math.sqrt(2 / N) * math.exp(scaling_imf_mean_period / 2)))
+        log_scale_shift = up_limit - scaling_imf_energy_density
 
         for idx, imf in enumerate(IMFs):
             log_T = math.log(mean_period(imf))
-            if idx != rescaling_imf - 1:
-                scaled_energy_density = math.log((energy(imf) / N) / scaling_factor)
+            if idx == rescaling_imf - 1:
+                scaled_energy_density = up_limit
             else:
-                scaled_energy_density = math.log(scaling_factor)
+                imf_energy = energy(imf)
+                scaled_energy_density = -math.inf if imf_energy == 0 else math.log(imf_energy / N) + log_scale_shift
 
             sig_aposteriori = significance_aposteriori(scaled_energy_density, log_T, N, alpha)
 
