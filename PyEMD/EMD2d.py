@@ -14,12 +14,11 @@ import numpy as np
 
 try:
     from scipy.interpolate import SmoothBivariateSpline as SBS
-    from scipy.ndimage.filters import maximum_filter
-    from scipy.ndimage.morphology import binary_erosion, generate_binary_structure
+    from scipy.ndimage import binary_erosion, generate_binary_structure, maximum_filter
 except ImportError:
     raise ImportError(
         "EMD2D and BEMD are not supported. Feel free to play around and improve them. "
-        + "Required depdenecies are in `requriements-extra`."
+        + "Required dependencies are in `requirements-extra`."
     )
 
 
@@ -190,19 +189,10 @@ class EMD2D:
         local_min = maximum_filter(-image, footprint=neighborhood) == -image
         local_max = maximum_filter(image, footprint=neighborhood) == image
 
-        # can't distinguish between background zero and filter zero
-        background = image == 0
-
-        # appear along the bg border (artifact of the local max filter)
-        eroded_background = binary_erosion(background, structure=neighborhood, border_value=1)
-
-        # we obtain the final mask, containing only peaks,
-        # by removing the background from the local_max mask (xor operation)
-        min_peaks = local_min ^ eroded_background
-        max_peaks = local_max ^ eroded_background
-
-        min_peaks = local_min
-        max_peaks = local_max
+        # Exclude flat 3x3 neighborhoods where min and max coincide (constant regions/backgrounds)
+        flat_neighborhood = local_min & local_max
+        min_peaks = local_min & ~flat_neighborhood
+        max_peaks = local_max & ~flat_neighborhood
         min_peaks[[0, -1], :] = False
         min_peaks[:, [0, -1]] = False
         max_peaks[[0, -1], :] = False
@@ -295,6 +285,8 @@ class EMD2D:
         image_min, image_max = np.min(image), np.max(image)
         offset = image_min
         scale = image_max - image_min
+        if scale == 0:
+            return image.copy()[None, :]
 
         image_s = (image - offset) / scale
 
@@ -325,9 +317,6 @@ class EMD2D:
 
                 self.logger.debug("min_peaks = %i  |  max_peaks = %i", len(min_peaks[0]), len(max_peaks[0]))
                 if len(min_peaks[0]) > 4 and len(max_peaks[0]) > 4:
-                    imf_old = imf.copy()
-                    imf = imf - mean_env
-
                     min_env, max_env = self.extract_max_min_spline(imf)
 
                     mean_env = 0.5 * (min_env + max_env)
@@ -366,7 +355,7 @@ class EMD2D:
             IMF = np.vstack((IMF, imf.copy()[None, :]))
             imfNo += 1
 
-            if self.end_condition(image, IMF) or (max_imf > 0 and imfNo >= max_imf):
+            if self.end_condition(image_s, IMF) or (max_imf > 0 and imfNo >= max_imf):
                 notFinished = False
                 break
 
@@ -411,7 +400,7 @@ if __name__ == "__main__":
 
     if PLOT:
         print("Plotting results... ", end="")
-        import pylab as plt
+        import matplotlib.pyplot as plt
 
         # Save image for preview
         plt.figure(figsize=(4, 4 * (imfNo + 1)))
