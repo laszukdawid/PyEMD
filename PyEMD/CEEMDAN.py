@@ -117,17 +117,17 @@ class CEEMDAN:
         # Ensemble constants
         self.trials = trials
         self.epsilon = epsilon
-        self.noise_scale = float(kwargs.get("noise_scale", 1.0))
-        self.range_thr = float(kwargs.get("range_thr", 0.01))
-        self.total_power_thr = float(kwargs.get("total_power_thr", 0.05))
+        self.noise_scale = float(kwargs.pop("noise_scale", 1.0))
+        self.range_thr = float(kwargs.pop("range_thr", 0.01))
+        self.total_power_thr = float(kwargs.pop("total_power_thr", 0.05))
 
-        self.beta_progress = bool(kwargs.get("beta_progress", True))  # Scale noise by std
-        self.random = np.random.RandomState(seed=kwargs.get("seed"))
-        self.noise_kind = kwargs.get("noise_kind", "normal")
+        self.beta_progress = bool(kwargs.pop("beta_progress", True))  # Scale noise by std
+        self.random = np.random.RandomState(seed=kwargs.pop("seed", None))
+        self.noise_kind = kwargs.pop("noise_kind", "normal")
 
-        self._max_imf = int(kwargs.get("max_imf", 100))
+        self._max_imf = int(kwargs.pop("max_imf", 100))
         self.parallel = parallel
-        self.processes = kwargs.get("processes")  # Optional[int]
+        self.processes = kwargs.pop("processes", None)  # Optional[int]
         # Auto-set processes to CPU count if parallel is enabled and processes not specified
         if self.parallel and self.processes is None:
             self.processes = os.cpu_count()
@@ -219,6 +219,11 @@ class CEEMDAN:
             CEEMDAN components.
         """
         scale_s = np.std(S)
+        if scale_s == 0:
+            res = np.array([S.copy()])
+            self.C_IMF = res
+            self.residue = np.zeros_like(S)
+            return res
         S = S / scale_s
 
         # Define all noise
@@ -255,9 +260,15 @@ class CEEMDAN:
                 if len(noise_imf) > imfNo:
                     res += beta * noise_imf[imfNo]
 
-                # Extract local mean, which is at 2nd position
+                # Extract local mean (residue of 1-IMF decomposition).
+                # Use get_imfs_and_residue() so a pure-IMF signal (zero residue omitted
+                # from imfs) yields a zero local mean instead of imfs[-1].
                 imfs = self.emd(res, T, max_imf=1)
-                local_mean += imfs[-1] / self.trials
+                if hasattr(self.EMD, "get_imfs_and_residue"):
+                    _, trial_mean = self.EMD.get_imfs_and_residue()
+                else:
+                    trial_mean = imfs[-1]
+                local_mean += trial_mean / self.trials
 
             last_imf = prev_res - local_mean
             all_cimfs = np.vstack((all_cimfs, last_imf))
@@ -335,8 +346,10 @@ class CEEMDAN:
 
         # Normalize w/ respect to 1st IMF's std
         if self.beta_progress:
-            all_stds = [np.std(imfs[0]) for imfs in all_noise_EMD]
-            all_noise_EMD = [imfs / imfs_std for (imfs, imfs_std) in zip(all_noise_EMD, all_stds)]
+            all_stds = [np.std(imfs[0]) if len(imfs) > 0 else 0.0 for imfs in all_noise_EMD]
+            all_noise_EMD = [
+                imfs / imfs_std if imfs_std != 0 else imfs for (imfs, imfs_std) in zip(all_noise_EMD, all_stds)
+            ]
 
         return all_noise_EMD
 
@@ -374,8 +387,11 @@ class CEEMDAN:
     def _trial_update(self, trial: int) -> np.ndarray:
         """A single trial evaluation, i.e. EMD(signal + noise)."""
         # Generate noise
-        noise = self.epsilon * self.all_noise_EMD[trial][0]
-        return self.emd(self._S + noise, self._T, self.max_imf)
+        noise_imfs = self.all_noise_EMD[trial]
+        if len(noise_imfs) > 0:
+            noise = self.epsilon * noise_imfs[0]
+            return self.emd(self._S + noise, self._T, self.max_imf)
+        return self.emd(self._S, self._T, self.max_imf)
 
     def emd(self, S: np.ndarray, T: Optional[np.ndarray] = None, max_imf: int = -1) -> np.ndarray:
         """Vanilla EMD method.
