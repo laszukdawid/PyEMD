@@ -189,13 +189,15 @@ class EEMD:
         self._scale = scale
         self.max_imf = max_imf
 
+        trial_seeds = self.random.randint(0, np.iinfo(np.uint32).max, size=self.trials, dtype=np.uint32)
+
         # For trial number of iterations perform EMD on a signal
         # with added white noise
         if self.parallel:
             with Pool(processes=self.processes) as pool:
-                all_IMFs = pool.map(self._trial_update, range(self.trials))
+                all_IMFs = pool.map(self._trial_update, trial_seeds)
         else:
-            all_IMFs = map(self._trial_update, range(self.trials))
+            all_IMFs = map(self._trial_update, trial_seeds)
 
         self._all_imfs = defaultdict(list)
         it = iter if not progress else lambda x: tqdm(x, desc="EEMD", total=self.trials)
@@ -225,12 +227,18 @@ class EEMD:
 
         return self.E_IMF
 
-    def _trial_update(self, trial) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    def _trial_update(self, seed: int) -> Tuple[np.ndarray, Optional[np.ndarray]]:
         """A single trial evaluation, i.e. EMD(signal + noise).
 
-        *Note*: Although `trial` argument isn't used it's needed for the (multiprocessing) map method.
+        Each trial uses a dedicated seed derived from the parent RNG so that
+        parallel worker processes generate independent noise realizations.
         """
-        noise = self.generate_noise(self._scale, self._N)
+        prev_random = self.random
+        self.random = np.random.RandomState(int(seed))
+        try:
+            noise = self.generate_noise(self._scale, self._N)
+        finally:
+            self.random = prev_random
         imfs = self.emd(self._S + noise, self._T, self.max_imf)
         trend = None
         if self.separate_trends:

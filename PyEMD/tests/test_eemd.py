@@ -130,6 +130,51 @@ class EEMDTest(unittest.TestCase):
         msg_true = "Used same seed, expected same results"
         self.assertTrue(np.all(cmpMachEps(eIMF2, eIMF3)), msg_true)
 
+    def test_eemd_parallel_matches_sequential_with_seed(self):
+        T = np.linspace(0, 1, 100)
+        S = np.sin(2 * np.pi * T + 4**T) + np.cos((T - 0.4) ** 2)
+
+        eemd_seq = EEMD(trials=8, parallel=False)
+        eemd_seq.noise_seed(12345)
+        eIMF_seq = eemd_seq(S)
+
+        eemd_par = EEMD(trials=8, parallel=True, processes=2)
+        eemd_par.noise_seed(12345)
+        eIMF_par = eemd_par(S)
+
+        self.assertEqual(eIMF_seq.shape, eIMF_par.shape)
+        self.assertTrue(np.array_equal(eIMF_seq, eIMF_par))
+
+    def test_eemd_parallel_trials_are_distinct(self):
+        T = np.linspace(0, 1, 100)
+        S = np.sin(6 * np.pi * T) + 0.5 * np.cos(14 * np.pi * T)
+
+        eemd = EEMD(trials=8, parallel=True, processes=4)
+        eemd.noise_seed(42)
+        eemd(S)
+
+        first_imfs = eemd.all_imfs[0]
+        self.assertEqual(first_imfs.shape[0], 8)
+        # All trials must produce distinct IMFs (no duplicated worker RNG streams)
+        for i in range(len(first_imfs)):
+            for j in range(i + 1, len(first_imfs)):
+                self.assertFalse(
+                    np.allclose(first_imfs[i], first_imfs[j]),
+                    f"Trials {i} and {j} produced identical IMFs (duplicate RNG stream)",
+                )
+
+    def test_eemd_parallel_advances_rng_between_calls(self):
+        T = np.linspace(0, 1, 100)
+        S = np.sin(6 * np.pi * T) + 0.5 * np.cos(14 * np.pi * T)
+
+        eemd = EEMD(trials=6, parallel=True, processes=2)
+        eemd.noise_seed(7)
+        eIMF1 = eemd(S)
+        eIMF2 = eemd(S)
+
+        if eIMF1.shape == eIMF2.shape:
+            self.assertFalse(np.allclose(eIMF1, eIMF2))
+
     def test_eemd_notParallel(self):
         S = np.random.random(100)
 
