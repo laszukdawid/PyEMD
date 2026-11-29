@@ -200,7 +200,7 @@ class EEMDTest(unittest.TestCase):
         eIMFs = eemd.eemd(S)
 
         self.assertTrue(eIMFs.shape[0] > 0)
-        self.assertTrue(eIMFs.shape[1], len(S))
+        self.assertEqual(eIMFs.shape[1], len(S))
 
     def test_eemd_yesParallel(self):
         S = np.random.random(100)
@@ -210,7 +210,7 @@ class EEMDTest(unittest.TestCase):
         eIMFs = eemd.eemd(S)
 
         self.assertTrue(eIMFs.shape[0] > 0)
-        self.assertTrue(eIMFs.shape[1], len(S))
+        self.assertEqual(eIMFs.shape[1], len(S))
 
     def test_imfs_and_residue_accessor(self):
         S = np.random.random(100)
@@ -247,6 +247,51 @@ class EEMDTest(unittest.TestCase):
         self.assertTrue(np.all(eIMFs == eemd.ensemble_mean()), "eIMFs are the mean over ensemble")
         self.assertEqual(eemd.ensemble_count(), [len(imfs) for imfs in eemd.all_imfs.values()])
         self.assertEqual(type(eemd.ensemble_std()), np.ndarray, "Ensemble std exists and it's a numpy array")
+
+    def test_eemd_parallel_matches_sequential_uniform_and_rng_state(self):
+        """Serial and parallel EEMD match bit-for-bit (including uniform noise and subsequent RNG state)."""
+        T = np.linspace(0, 1, 128)
+        S = np.sin(2 * np.pi * 7 * T) + 0.25 * np.sin(2 * np.pi * 21 * T)
+
+        for noise_kind in ("normal", "uniform"):
+            with self.subTest(noise_kind=noise_kind):
+                serial = EEMD(trials=6, parallel=False, noise_kind=noise_kind)
+                serial.noise_seed(99)
+                expected = serial(S, max_imf=2)
+                expected_next = serial.generate_noise(1.0, 5)
+
+                parallel = EEMD(trials=6, parallel=True, processes=2, noise_kind=noise_kind)
+                parallel.noise_seed(99)
+                actual = parallel(S, max_imf=2)
+                actual_next = parallel.generate_noise(1.0, 5)
+
+                np.testing.assert_array_equal(actual, expected)
+                np.testing.assert_array_equal(parallel.ensemble_std(), serial.ensemble_std())
+                np.testing.assert_array_equal(actual_next, expected_next)
+
+    def test_eemd_reconstruction_and_separate_trends_parallel(self):
+        T = np.linspace(0, 2 * np.pi, 120)
+        S = np.sin(2 * T) + 2.0 * np.sin(6 * T) + 0.3 * T
+
+        seq = EEMD(trials=6, parallel=False, separate_trends=True)
+        seq.noise_seed(77)
+        e_seq = seq(S)
+
+        par = EEMD(trials=6, parallel=True, processes=2, separate_trends=True)
+        par.noise_seed(77)
+        e_par = par(S)
+
+        np.testing.assert_array_equal(e_seq, e_par)
+        imfs, residue = par.get_imfs_and_residue()
+        self.assertTrue(np.allclose(np.sum(imfs, axis=0) + residue, S, atol=1e-10))
+
+    def test_eemd_processes_warning_when_not_parallel_and_progress(self):
+        T = np.linspace(0, 1, 80)
+        S = np.sin(6 * np.pi * T) + 0.3 * np.cos(14 * np.pi * T)
+        with self.assertLogs("PyEMD.EEMD", level="WARNING"):
+            eemd = EEMD(trials=4, parallel=False, processes=2)
+        e_imfs = eemd(S, max_imf=2, progress=True)
+        self.assertEqual(e_imfs.shape[1], S.size)
 
 
 if __name__ == "__main__":

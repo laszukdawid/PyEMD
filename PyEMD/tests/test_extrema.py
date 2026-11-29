@@ -343,8 +343,52 @@ class ExtremaTest(unittest.TestCase):
         self.assertEqual([-0.167, 6.167, 11, 17], minExtrema[0].tolist())
         self.assertEqual([-2.083, -2.083, 0, 0], minExtrema[1].tolist())
 
-    # TODO:
-    #   - nbsym > 1
+    def test_find_extrema_consecutive_zeros(self):
+        """Consecutive exact zeros collapse to a single zero-crossing midpoint for both detectors."""
+        t = np.arange(9, dtype=np.float64)
+        s = np.array([1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, -1.0])
+
+        for mode in ("simple", "parabol"):
+            with self.subTest(mode=mode):
+                emd = EMD(extrema_detection=mode)
+                _, _, _, _, indzer = emd.find_extrema(t, s)
+                self.assertEqual(indzer.tolist(), [2.0, 6.0, 7.0])
+
+    def test_find_extrema_simple_plateau_minima_and_trailing_plateau(self):
+        emd = EMD(extrema_detection="simple")
+
+        t = np.arange(4)
+        s_min = np.array([5, 0, 0, 5])
+        maxPos, _, minPos, minVal, _ = emd.find_extrema(t, s_min)
+        self.assertEqual(maxPos.tolist(), [])
+        self.assertEqual(minPos.tolist(), [2])
+        self.assertEqual(minVal.tolist(), [0])
+
+        s_trail = np.array([0, 2, 5, 5])
+        maxPos, _, minPos, _, _ = emd.find_extrema(t, s_trail)
+        self.assertEqual(maxPos.tolist(), [])
+        self.assertEqual(minPos.tolist(), [])
+
+    def test_bound_extrapolation_nbsym_gt_1(self):
+        """Boundary mirroring with nbsym=2 and 3 spans the full domain [T[0], T[-1]]."""
+        T = np.linspace(0, 4 * np.pi, 200)
+        S = np.sin(3 * T) + 0.4 * np.cos(7 * T)
+
+        for mode in ("simple", "parabol"):
+            for nbsym in (2, 3):
+                with self.subTest(mode=mode, nbsym=nbsym):
+                    emd = EMD(extrema_detection=mode, nbsym=nbsym)
+                    t_in = np.arange(len(S), dtype=np.float64) if mode == "simple" else T
+                    max_pos, max_val, min_pos, min_val, _ = emd.find_extrema(t_in, S)
+                    max_ext, min_ext = emd.prepare_points(t_in, S, max_pos, max_val, min_pos, min_val)
+
+                    self.assertLessEqual(max_ext[0, 0], t_in[0])
+                    self.assertGreaterEqual(max_ext[0, -1], t_in[-1])
+                    self.assertLessEqual(min_ext[0, 0], t_in[0])
+                    self.assertGreaterEqual(min_ext[0, -1], t_in[-1])
+                    if mode == "simple":
+                        self.assertTrue(np.all(np.diff(max_ext[0]) > 0))
+                        self.assertTrue(np.all(np.diff(min_ext[0]) > 0))
 
 
 if __name__ == "__main__":

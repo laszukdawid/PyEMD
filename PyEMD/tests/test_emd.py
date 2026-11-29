@@ -230,23 +230,149 @@ class EMDTest(unittest.TestCase):
 
         self.assertTrue(np.array_equal(spline, expected))
 
-    def test_prepare_points_duplicate_filter_matches_delete(self):
-        extrema = np.array(
-            [
-                [0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 3.0],
-                [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
-            ]
-        )
+    def test_prepare_points_simple_removes_duplicate_x(self):
+        """prepare_points_simple must return strictly increasing x positions even when edge mirroring duplicates x."""
+        emd = EMD(extrema_detection="simple", nbsym=2)
+        T = np.arange(15, dtype=np.float64)
+        # Edge values trigger lsym=0 / rsym=len(S)-1 with endpoint appended
+        S = np.array([4.0, 2.0, -3.0, 1.0, 4.0, 0.0, -2.0, 3.0, -1.0, 2.0, -3.0, 1.0, 3.0, -2.0, 5.0])
+        max_pos, max_val, min_pos, min_val, _ = emd.find_extrema(T, S)
+        max_extrema, min_extrema = emd.prepare_points_simple(T, S, max_pos, max_val, min_pos, min_val)
 
-        dup_idx = np.where(extrema[0, 1:] == extrema[0, :-1])
-        expected = np.delete(extrema, dup_idx, axis=1)
+        self.assertTrue(np.all(np.diff(max_extrema[0]) > 0))
+        self.assertTrue(np.all(np.diff(min_extrema[0]) > 0))
+        self.assertLessEqual(max_extrema[0, 0], T[0])
+        self.assertGreaterEqual(max_extrema[0, -1], T[-1])
+        self.assertLessEqual(min_extrema[0, 0], T[0])
+        self.assertGreaterEqual(min_extrema[0, -1], T[-1])
 
-        keep = np.empty(extrema.shape[1], dtype=bool)
-        keep[:-1] = extrema[0, 1:] != extrema[0, :-1]
-        keep[-1] = True
-        actual = extrema[:, keep]
+    def test_emd_reconstruction_all_splines_and_extrema(self):
+        """EMD must exactly reconstruct the input signal across all spline kinds and extrema detectors."""
+        rng = np.random.default_rng(12345)
+        T = np.linspace(0, 2, 250)
+        S = np.sin(13 * 2 * np.pi * T) + 0.5 * np.cos(4 * 2 * np.pi * T) + 0.4 * T + 0.05 * rng.normal(size=T.size)
+        S_orig = S.copy()
+        T_orig = T.copy()
 
-        self.assertTrue(np.array_equal(actual, expected))
+        spline_kinds = ["cubic", "akima", "pchip", "cubic_hermite", "linear", "slinear", "quadratic"]
+        for extrema_detection in ("simple", "parabol"):
+            for spline_kind in spline_kinds:
+                with self.subTest(extrema_detection=extrema_detection, spline_kind=spline_kind):
+                    emd = EMD(spline_kind=spline_kind, extrema_detection=extrema_detection)
+                    all_imfs = emd.emd(S, T)
+                    self.assertGreaterEqual(all_imfs.shape[0], 2)
+                    self.assertEqual(all_imfs.shape[1], S.size)
+                    self.assertTrue(np.all(np.isfinite(all_imfs)))
+                    self.assertTrue(np.allclose(np.sum(all_imfs, axis=0), S, atol=1e-10))
+
+                    imfs, residue = emd.get_imfs_and_residue()
+                    self.assertTrue(np.allclose(np.sum(imfs, axis=0) + residue, S, atol=1e-10))
+
+                    t_imfs, trend = emd.get_imfs_and_trend()
+                    self.assertTrue(np.allclose(np.sum(t_imfs, axis=0) + trend, S, atol=1e-10))
+
+                    self.assertTrue(np.array_equal(S, S_orig))
+                    self.assertTrue(np.array_equal(T, T_orig))
+
+    def test_emd_stopping_modes_and_max_imf_invariants(self):
+        """Stopping modes (default, FIXE, FIXE_H) and max_imf preserve exact reconstruction."""
+        T = np.linspace(0, 2, 200)
+        S = np.sin(12 * 2 * np.pi * T) + 0.6 * np.sin(3 * 2 * np.pi * T) + 1.5 * T
+
+        configs = [
+            ({"FIXE": 5}, -1),
+            ({"FIXE_H": 4}, -1),
+            ({}, 1),
+            ({}, 2),
+        ]
+        for kwargs, max_imf in configs:
+            with self.subTest(kwargs=kwargs, max_imf=max_imf):
+                emd = EMD(**kwargs)
+                imfs = emd.emd(S, T, max_imf=max_imf)
+                self.assertTrue(np.allclose(np.sum(imfs, axis=0), S, atol=1e-10))
+                if max_imf > 0:
+                    pure_imfs, _ = emd.get_imfs_and_residue()
+                    self.assertLessEqual(pure_imfs.shape[0], max_imf)
+
+    def test_emd_non_uniform_time_parabol(self):
+        """Parabolic extrema detection handles non-uniform strictly-increasing time axes."""
+        T = np.cumsum(0.005 + 0.004 * np.abs(np.sin(np.arange(200))))
+        S = np.sin(10 * T) + 0.5 * np.cos(2.5 * T) + 0.2 * T
+
+        emd = EMD(extrema_detection="parabol")
+        imfs = emd.emd(S, T)
+        self.assertGreaterEqual(imfs.shape[0], 2)
+        self.assertTrue(np.allclose(np.sum(imfs, axis=0), S, atol=1e-10))
+
+    def test_emd_dtypes_and_constant_signal(self):
+        """EMD handles float32, float64, int32 inputs and constant signals cleanly."""
+        T = np.linspace(0, 1, 150)
+        S_base = 10 * np.sin(8 * 2 * np.pi * T) + 5 * np.cos(2 * 2 * np.pi * T)
+        for dtype in (np.float32, np.float64, np.int32):
+            with self.subTest(dtype=dtype):
+                S = S_base.astype(dtype)
+                emd = EMD()
+                imfs = emd.emd(S)
+                self.assertTrue(np.allclose(np.sum(imfs, axis=0), S, atol=1e-4))
+
+        S_const = np.full(100, 7.5)
+        emd = EMD()
+        imfs = emd.emd(S_const)
+        self.assertEqual(imfs.shape, (1, 100))
+        self.assertTrue(np.allclose(imfs[0], S_const))
+
+    def test_emd_2d_signal_raises(self):
+        emd = EMD()
+        S_2d = np.ones((20, 2))
+        with self.assertRaises(ValueError):
+            emd.emd(S_2d)
+
+    def test_extract_max_min_spline_few_extrema(self):
+        emd = EMD()
+        T = np.arange(10, dtype=np.float64)
+        S = 2.0 * T
+        self.assertEqual(emd.extract_max_min_spline(T, S), [-1, -1, -1, -1])
+
+    def test_end_condition_and_check_imf_branches(self):
+        emd = EMD(range_thr=1e-6, total_power_thr=1.0)
+        S = np.ones(10)
+        IMF = np.array([np.full(10, 0.99)])  # abs sum of diff = 0.1 < total_power_thr=1.0, range = 0
+        self.assertTrue(emd.end_condition(S, IMF))
+
+        # Specifically trigger total_power_thr (range >= range_thr, sum(abs) < total_power_thr)
+        emd_pow = EMD(range_thr=0.01, total_power_thr=1.0)
+        S2 = np.zeros(10)
+        S2[0] = 0.05
+        IMF2 = np.zeros((1, 10))
+        self.assertTrue(emd_pow.end_condition(S2, IMF2))
+
+        # check_imf: near-zero imf_new returns False
+        e_max = np.array([[0.0, 1.0], [1.0, 1.0]])
+        e_min = np.array([[0.0, 1.0], [-1.0, -1.0]])
+        tiny = np.full(10, 1e-8)
+        self.assertFalse(emd.check_imf(tiny, np.ones(10), e_max, e_min))
+
+        # check_imf: std_thr branch passes when svar_thr is tiny
+        emd_std = EMD(svar_thr=0.0, std_thr=0.5, energy_ratio_thr=0.0)
+        imf_old = np.linspace(1.0, 2.0, 10)
+        imf_new = imf_old + 0.05
+        self.assertTrue(emd_std.check_imf(imf_new, imf_old, e_max, e_min))
+
+    def test_get_imfs_and_trend_zero_residue_and_unrun(self):
+        emd = EMD()
+        with self.assertRaises(ValueError):
+            emd.get_imfs_and_trend()
+
+        # Pure cosine produces ~0 residue so get_imfs_and_trend splits last IMF as trend
+        t = np.arange(0, 1, 0.005)
+        S = np.cos(4 * 2 * np.pi * t)
+        emd = EMD(FIXE_H=2)
+        emd.emd(S, t)
+        imfs, residue = emd.get_imfs_and_residue()
+        self.assertTrue(np.allclose(residue, 0))
+        t_imfs, trend = emd.get_imfs_and_trend()
+        self.assertEqual(t_imfs.shape[0], imfs.shape[0] - 1)
+        self.assertTrue(np.array_equal(trend, imfs[-1]))
 
     def test_max_iteration_flag(self):
         S = np.random.random(200)

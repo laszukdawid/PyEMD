@@ -59,6 +59,28 @@ class CompactTest(unittest.TestCase):
         Sprime = -0.1 * 2.0 * np.pi * np.sin(2.0 * np.pi * t)
         self.assertTrue(np.allclose(Sprime, pade6(S, t[1] - t[0]), atol=1e-5))
 
+    def test_tdma_random_diagonally_dominant(self):
+        """TDMAsolver must match dense np.linalg.solve tightly across sizes and coefficients."""
+        rng = np.random.default_rng(12345)
+        for n in (5, 16, 64):
+            a = rng.uniform(-1.0, 1.0, size=n)
+            c = rng.uniform(-1.0, 1.0, size=n)
+            b = np.abs(a) + np.abs(c) + rng.uniform(1.0, 3.0, size=n)
+            d = rng.normal(size=n)
+
+            A = np.diag(b) + np.diag(a[1:], k=-1) + np.diag(c[:-1], k=1)
+            expected = np.linalg.solve(A, d)
+            actual = TDMAsolver(a, b, c, d)
+            self.assertTrue(np.allclose(actual, expected, rtol=1e-12, atol=1e-12))
+
+    def test_pade6_polynomial_exactness(self):
+        """6th-order compact finite difference matches analytic derivative of a cubic polynomial."""
+        x = np.linspace(0.0, 2.0, 50)
+        h = x[1] - x[0]
+        f = 3.0 * x**3 - 2.0 * x**2 + 5.0 * x - 1.0
+        f_prime = 9.0 * x**2 - 4.0 * x + 5.0
+        self.assertTrue(np.allclose(pade6(f, h), f_prime, atol=1e-10))
+
 
 if __name__ == "__main__":
     unittest.main()
