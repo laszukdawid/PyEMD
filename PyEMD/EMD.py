@@ -595,38 +595,34 @@ class EMD:
 
             indzer = np.sort(np.append(indzer, indz))
 
-        dt = float(T[1] - T[0])
-        scale = 2.0 * dt * dt
-
         idx = self._not_duplicate(S)
         T = T[idx]
         S = S[idx]
 
-        # p - previous
-        # 0 - current
-        # n - next
-        Tp, T0, Tn = T[:-2], T[1:-1], T[2:]
-        Sp, S0, Sn = S[:-2], S[1:-1], S[2:]
-        # a = Sn + Sp - 2*S0
-        # b = 2*(Tn+Tp)*S0 - ((Tn+T0)*Sp+(T0+Tp)*Sn)
-        # c = Sp*T0*Tn -2*Tp*S0*Tn + Tp*T0*Sn
-        TnTp, T0Tn, TpT0 = Tn - Tp, T0 - Tn, Tp - T0
-        scale = Tp * Tn * Tn + Tp * Tp * T0 + T0 * T0 * Tn - Tp * Tp * Tn - Tp * T0 * T0 - T0 * Tn * Tn
+        # Shift each triple to local coordinates around (T0, S0) to avoid
+        # catastrophic cancellation when T values are large.
+        # p - previous, 0 - current, n - next
+        T0, S0 = T[1:-1], S[1:-1]
+        dp = T[:-2] - T0
+        dn = T[2:] - T0
+        dn_dp = dn - dp
 
-        a = T0Tn * Sp + TnTp * S0 + TpT0 * Sn
-        b = (S0 - Sn) * Tp**2 + (Sn - Sp) * T0**2 + (Sp - S0) * Tn**2
-        c = T0 * Tn * T0Tn * Sp + Tn * Tp * TnTp * S0 + Tp * T0 * TpT0 * Sn
+        mp = (S[:-2] - S0) / dp
+        mn = (S[2:] - S0) / dn
 
-        a = a / scale
-        b = b / scale
-        c = c / scale
-        a[a == 0] = 1e-14
-        tVertex = -0.5 * b / a
-        idx = (tVertex < T0 + 0.5 * (Tn - T0)) & (tVertex >= T0 - 0.5 * (T0 - Tp))
+        a = (mn - mp) / dn_dp
+        b = (dn * mp - dp * mn) / dn_dp
 
-        a, b, c = a[idx], b[idx], c[idx]
-        tVertex = tVertex[idx]
-        sVertex = a * tVertex * tVertex + b * tVertex + c
+        nonzero = a != 0
+        dVertex = np.full(a.shape, np.inf, dtype=np.result_type(a, b))
+        np.divide(-0.5 * b, a, out=dVertex, where=nonzero)
+        idx = nonzero & (dVertex < 0.5 * dn) & (dVertex >= 0.5 * dp)
+
+        a = a[idx]
+        b = b[idx]
+        dVertex = dVertex[idx]
+        tVertex = T0[idx] + dVertex
+        sVertex = S0[idx] + 0.5 * b * dVertex
 
         local_max_pos, local_max_val = tVertex[a < 0], sVertex[a < 0]
         local_min_pos, local_min_val = tVertex[a > 0], sVertex[a > 0]

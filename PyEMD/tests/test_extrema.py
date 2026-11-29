@@ -390,6 +390,64 @@ class ExtremaTest(unittest.TestCase):
                         self.assertTrue(np.all(np.diff(max_ext[0]) > 0))
                         self.assertTrue(np.all(np.diff(min_ext[0]) > 0))
 
+    def test_find_extrema_parabol_large_and_shifted_timeline_no_cancellation(self):
+        """Parabolic extrema detection must be shift-invariant and free of T^3 cancellation."""
+        emd = EMD(extrema_detection="parabol")
+
+        # Large timeline where T^3 overflows float64 mantissa precision
+        n = 250_000
+        t_large = np.arange(n, dtype=np.float64)
+        s_large = np.sin(2 * np.pi * 10 * t_large / n)
+        with np.errstate(divide="raise", invalid="raise"):
+            max_pos, max_val, min_pos, min_val, _ = emd.find_extrema(t_large, s_large)
+
+        self.assertEqual(len(max_pos), 10)
+        self.assertEqual(len(min_pos), 10)
+        np.testing.assert_allclose(max_val, 1.0, atol=1e-6)
+        np.testing.assert_allclose(min_val, -1.0, atol=1e-6)
+
+        # Shifted timeline (e.g. Unix-like offset) must give identical shifted vertices
+        t_base = np.linspace(0.0, 2 * np.pi, 100)
+        s_base = np.sin(3 * t_base)
+        offset = 1e8
+        base_res = emd.find_extrema(t_base, s_base)
+        shift_res = emd.find_extrema(t_base + offset, s_base)
+        np.testing.assert_allclose(shift_res[0] - offset, base_res[0], atol=1e-7)
+        np.testing.assert_allclose(shift_res[1], base_res[1], atol=1e-10)
+        np.testing.assert_allclose(shift_res[2] - offset, base_res[2], atol=1e-7)
+        np.testing.assert_allclose(shift_res[3], base_res[3], atol=1e-10)
+
+    def test_find_extrema_parabol_float32_accuracy(self):
+        """Parabolic extrema detection must stay accurate for float32 signals."""
+        emd = EMD(extrema_detection="parabol")
+        t = np.arange(1000, dtype=np.float32)
+        s = np.sin(2 * np.pi * 5 * t / 1000).astype(np.float32)
+        max_pos, max_val, min_pos, min_val, _ = emd.find_extrema(t, s)
+
+        self.assertEqual(len(max_pos), 5)
+        self.assertEqual(len(min_pos), 5)
+        self.assertEqual(max_pos.dtype, np.float32)
+        np.testing.assert_allclose(max_val, 1.0, atol=1e-4)
+        np.testing.assert_allclose(min_val, -1.0, atol=1e-4)
+
+    def test_find_extrema_parabol_midpoint_peaks_no_duplicates_or_drops(self):
+        """Symmetric peaks midway between samples must be detected once, neither duplicated nor dropped."""
+        emd = EMD(extrema_detection="parabol")
+        t = np.arange(100, dtype=np.float64)
+        s = np.sin(2 * np.pi * 5.5 * np.linspace(0, 1, 100))
+        max_pos, _, min_pos, _, _ = emd.find_extrema(t, s)
+
+        np.testing.assert_allclose(max_pos, [4.5, 22.5, 40.5, 58.5, 76.5, 94.5], atol=1e-10)
+        np.testing.assert_allclose(min_pos, [13.5, 31.5, 49.5, 67.5, 85.5], atol=1e-10)
+
+    def test_emd_parabol_akima_half_integer_cycles(self):
+        """EMD with parabol extrema and akima spline must not fail on symmetric midpoint peaks."""
+        t = np.linspace(0, 1, 100)
+        s = np.sin(2 * np.pi * 1.5 * t)
+        emd = EMD(spline_kind="akima", extrema_detection="parabol")
+        imfs = emd(s, t)
+        np.testing.assert_allclose(np.sum(imfs, axis=0), s, atol=1e-10)
+
 
 if __name__ == "__main__":
     unittest.main()
