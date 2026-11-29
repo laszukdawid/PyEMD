@@ -116,5 +116,98 @@ class BEMDTest(unittest.TestCase):
         self.assertEqual(IMFs.shape[0], 1 + max_imf)
 
 
+def _load_bemd_class():
+    import importlib
+    import sys
+    import types
+    from unittest.mock import patch
+
+    if "PyEMD.BEMD" in sys.modules:
+        return sys.modules["PyEMD.BEMD"].BEMD
+
+    try:
+        from PyEMD.BEMD import BEMD as bemd_cls
+
+        return bemd_cls
+    except ImportError:
+        from scipy.ndimage import grey_dilation
+
+        def _reconstruction(seed, mask, method="dilation"):
+            prev = np.minimum(seed, mask)
+            footprint = np.ones((3, 3), dtype=bool)
+            while True:
+                nxt = np.minimum(grey_dilation(prev, footprint=footprint), mask)
+                if np.array_equal(nxt, prev):
+                    return nxt
+                prev = nxt
+
+        fake_skimage = types.ModuleType("skimage")
+        fake_morph = types.ModuleType("skimage.morphology")
+        fake_morph.reconstruction = _reconstruction
+        fake_skimage.morphology = fake_morph
+        with patch.dict(sys.modules, {"skimage": fake_skimage, "skimage.morphology": fake_morph}):
+            mod = importlib.import_module("PyEMD.BEMD")
+            return mod.BEMD
+
+
+class BEMDBugfixTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.BEMD = _load_bemd_class()
+
+    def test_nonsquare_extrema_positions_and_envelope_shapes(self):
+        rows, cols = 20, 35
+        r = np.arange(rows)[:, None]
+        c = np.arange(cols)[None, :]
+        img = np.zeros((rows, cols), dtype=float)
+        # Place extrema at col >= rows so transposed indexing would raise IndexError
+        max_pts = [(4, 30), (15, 28)]
+        min_pts = [(6, 31), (14, 25)]
+        for pr, pc in max_pts:
+            img += 5.0 * np.exp(-((r - pr) ** 2 + (c - pc) ** 2) / 4.0)
+        for pr, pc in min_pts:
+            img -= 5.0 * np.exp(-((r - pr) ** 2 + (c - pc) ** 2) / 4.0)
+
+        min_pos, max_pos = self.BEMD.find_extrema_positions(img)
+        self.assertIn((4, 30), list(zip(max_pos[0], max_pos[1])))
+        self.assertIn((15, 28), list(zip(max_pos[0], max_pos[1])))
+
+        bemd = self.BEMD(FIXE=1)
+        min_env, max_env = bemd.extract_max_min_spline(img, min_pos, max_pos)
+        self.assertEqual(min_env.shape, (rows, cols))
+        self.assertEqual(max_env.shape, (rows, cols))
+        # Envelope at peak (4, 30) should interpolate img[4, 30], not img[30, 4]
+        self.assertAlmostEqual(max_env[4, 30], img[4, 30], places=3)
+
+        imfs = bemd.bemd(img, max_imf=2)
+        self.assertEqual(imfs.shape[1:], (rows, cols))
+        np.testing.assert_allclose(np.sum(imfs, axis=0), img, atol=1e-12)
+
+    def test_check_proto_imf_mse_threshold(self):
+        bemd = self.BEMD(mean_thr=0.01, mse_thr=0.1)
+        proto_imf = np.array([[0.2, -0.2], [-0.2, 0.2]])  # mean(|x|)=0.2 >= 0.01, mse=0.04 < 0.1
+        proto_imf_prev = np.zeros_like(proto_imf)
+        mean_env = np.array([[0.5, -0.5], [-0.5, 0.5]])  # spread=0.5 >= 0.01
+
+        self.assertTrue(bemd.check_proto_imf(proto_imf, proto_imf_prev, mean_env))
+        bemd_strict = self.BEMD(mean_thr=0.01, mse_thr=0.01)
+        self.assertFalse(bemd_strict.check_proto_imf(proto_imf, proto_imf_prev, mean_env))
+
+    def test_bemd_terminates_when_too_few_extrema(self):
+        class FewExtremaBEMD(self.BEMD):
+            @classmethod
+            def find_extrema_positions(cls, image):
+                return (np.array([1]), np.array([1])), (np.array([2]), np.array([2]))
+
+            @classmethod
+            def end_condition(cls, image, IMFs):
+                return False
+
+        bemd = FewExtremaBEMD()
+        img = np.ones((8, 10))
+        imfs = bemd.bemd(img)
+        self.assertEqual(imfs.shape, (1, 8, 10))
+
+
 if __name__ == "__main__":
     unittest.main()

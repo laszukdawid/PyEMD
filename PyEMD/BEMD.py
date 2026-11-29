@@ -44,7 +44,7 @@ class BEMD:
 
     logger = logging.getLogger(__name__)
 
-    def __init__(self):
+    def __init__(self, **config):
         # ProtoIMF related
         self.mse_thr = 0.01
         self.mean_thr = 0.01
@@ -52,6 +52,10 @@ class BEMD:
         self.FIXE = 1  # Single iteration by default, otherwise results are terrible
         self.FIXE_H = 0
         self.MAX_ITERATION = 5
+
+        for key in config.keys():
+            if key in self.__dict__.keys():
+                self.__dict__[key] = config[key]
 
     def __call__(self, image, max_imf=-1):
         return self.bemd(image, max_imf=max_imf)
@@ -70,7 +74,7 @@ class BEMD:
         max_env : numpy 2D array
             Top envelope in form of an image.
         """
-        xi, yi = np.meshgrid(np.arange(image.shape[0]), np.arange(image.shape[1]))
+        xi, yi = np.meshgrid(np.arange(image.shape[0]), np.arange(image.shape[1]), indexing="ij")
         min_val = image[min_peaks_pos]
         max_val = image[max_peaks_pos]
         min_env = self.spline_points(min_peaks_pos[0], min_peaks_pos[1], min_val, xi, yi)
@@ -118,7 +122,7 @@ class BEMD:
         seed_min = image - 1
         dilated = reconstruction(seed_min, image, method="dilation")
         cleaned_image = image - dilated
-        return np.where(cleaned_image > 0)[::-1]
+        return np.where(cleaned_image > 0)
 
     @classmethod
     def end_condition(cls, image, IMFs):
@@ -176,8 +180,8 @@ class BEMD:
 
         # Everything relatively close to 0
         mse_proto_imf = np.mean(proto_imf * proto_imf)
-        if mse_proto_imf > self.mse_thr:
-            return False
+        if mse_proto_imf < self.mse_thr:
+            return True
 
         return False
 
@@ -259,6 +263,7 @@ class BEMD:
                             stop_sifting = True
 
                 else:
+                    notFinished = False
                     stop_sifting = True
 
             IMF = np.vstack((IMF, imf.copy()[None, :]))
@@ -306,7 +311,7 @@ if __name__ == "__main__":
 
     if PLOT:
         print("Plotting results... ", end="")
-        import pylab as plt
+        import matplotlib.pyplot as plt
 
         # Save image for preview
         plt.figure(figsize=(4, 4 * (imfNo + 1)))

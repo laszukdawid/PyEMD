@@ -316,5 +316,79 @@ class ImageEMDTest(unittest.TestCase):
         self.assertTrue(IMFs.shape[0] == max_imf)
 
 
+class EMD2DBugfixTest(unittest.TestCase):
+    def test_scipy_ndimage_imports_emit_no_deprecation_warnings(self):
+        import importlib
+        import sys
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", DeprecationWarning)
+            importlib.reload(sys.modules["PyEMD.EMD2d"])
+
+        ndimage_deprecations = [
+            w for w in caught if issubclass(w.category, DeprecationWarning) and "scipy.ndimage" in str(w.message)
+        ]
+        self.assertEqual(ndimage_deprecations, [])
+
+    def test_constant_image_returns_single_component_without_div_zero(self):
+        emd2d = EMD2D()
+        for val in (0.0, 7.5):
+            img = np.full((16, 20), val)
+            min_peaks, max_peaks = emd2d.find_extrema(img)
+            self.assertEqual(len(min_peaks[0]), 0)
+            self.assertEqual(len(max_peaks[0]), 0)
+            with np.errstate(divide="raise", invalid="raise"):
+                imfs = emd2d.emd(img)
+            self.assertEqual(imfs.shape, (1, 16, 20))
+            np.testing.assert_array_equal(imfs[0], img)
+
+    def test_find_extrema_excludes_flat_background_plateaus(self):
+        img = np.full((20, 24), 3.0)
+        img[6, 15] = 9.0
+        img[14, 8] = -2.0
+
+        min_peaks, max_peaks = EMD2D.find_extrema(img)
+        max_set = set(zip(max_peaks[0], max_peaks[1]))
+        min_set = set(zip(min_peaks[0], min_peaks[1]))
+        self.assertIn((6, 15), max_set)
+        self.assertIn((14, 8), min_set)
+        # Flat plateau interior far from the two impulses must not be marked as extrema
+        self.assertNotIn((2, 2), max_set)
+        self.assertNotIn((2, 2), min_set)
+        self.assertLess(len(max_set), 15)
+        self.assertLess(len(min_set), 15)
+
+    def test_sifting_subtracts_mean_envelope_once_per_iteration(self):
+        seen_inputs = []
+
+        class RecordingEMD2D(EMD2D):
+            def find_extrema(self, image):
+                rows = np.arange(1, 6)
+                cols = np.arange(1, 6)
+                return (rows, cols), (rows, cols)
+
+            def extract_max_min_spline(self, image):
+                seen_inputs.append(image.copy())
+                env = np.full_like(image, 0.1)
+                return env, env
+
+        emd2d = RecordingEMD2D(FIXE=2, mse_thr=0.0, mean_thr=0.0)
+        img = np.linspace(0.0, 1.0, 64).reshape(8, 8)
+        emd2d.emd(img, max_imf=1)
+
+        # FIXE=2 runs n=1, 2, 3 (stops at n >= FIXE + 1); each iteration must subtract mean_env=0.1 once, not twice
+        self.assertGreaterEqual(len(seen_inputs), 2)
+        np.testing.assert_allclose(seen_inputs[0] - seen_inputs[1], 0.1)
+
+    def test_scaled_image_end_condition_stops_without_spurious_pass(self):
+        rows = np.arange(16, dtype=float)
+        linear_img = 10.0 + 5.0 * np.repeat(rows, 20).reshape(16, 20)
+        emd2d = EMD2D()
+        imfs = emd2d.emd(linear_img)
+        self.assertEqual(imfs.shape, (1, 16, 20))
+        np.testing.assert_allclose(imfs[0], linear_img)
+
+
 if __name__ == "__main__":
     unittest.main()
