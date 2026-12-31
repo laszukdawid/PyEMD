@@ -60,6 +60,31 @@ class ExtremaTest(unittest.TestCase):
         self.assertEqual(minVal.tolist(), expMinVal)
         self.assertEqual(nz.tolist(), expZeros.tolist())
 
+    def test_simple_integer_extrema(self):
+        # Both differences and their products can overflow at PCM amplitudes.
+        s = np.array([-30000, 30000, -30000, -30000, 30000, -30000], dtype=np.int16)
+        t = np.arange(s.size)
+        maxima, _, minima, _, crossings = EMD().find_extrema(t, s)
+        np.testing.assert_array_equal(maxima, [1, 4])
+        np.testing.assert_array_equal(minima, [2])
+        np.testing.assert_array_equal(crossings, [0, 1, 3, 4])
+
+    def test_simple_unsigned_extrema(self):
+        s = np.array([250, 10, 20, 20, 0], dtype=np.uint8)
+        maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s.size), s)
+        np.testing.assert_array_equal(maxima, [2])
+        np.testing.assert_array_equal(minima, [1])
+        np.testing.assert_array_equal(crossings, [4])
+
+    def test_small_amplitude_crossings(self):
+        s = np.array([-1e-200, 1e-200, -1e-200])
+        for method in ("simple", "parabol"):
+            with self.subTest(method=method), np.errstate(under="raise"):
+                emd = EMD(extrema_detection=method)
+                maxima, _, _, _, crossings = emd.find_extrema(np.arange(s.size, dtype=float), s)
+                np.testing.assert_allclose(maxima, [1])
+                np.testing.assert_array_equal(crossings, [0, 1])
+
     def test_find_extrema_simple_repeat(self):
         r"""
         Test what happens in /^^\ situation, i.e.
