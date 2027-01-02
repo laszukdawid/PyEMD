@@ -583,7 +583,7 @@ class EMD:
         """
         # Finds indexes of zero-crossings
         S1, S2 = S[:-1], S[1:]
-        indzer = np.nonzero(S1 * S2 < 0)[0]
+        indzer = np.nonzero(((S1 < 0) & (S2 > 0)) | ((S1 > 0) & (S2 < 0)))[0]
         if np.any(S == 0):
             indz = np.nonzero(S == 0)[0]
             if np.any(np.diff(indz) == 1):
@@ -644,7 +644,7 @@ class EMD:
 
         # Finds indexes of zero-crossings
         S1, S2 = S[:-1], S[1:]
-        indzer = np.nonzero(S1 * S2 < 0)[0]
+        indzer = np.nonzero(((S1 < 0) & (S2 > 0)) | ((S1 > 0) & (S2 < 0)))[0]
         if not S.all():
             indz = np.nonzero(S == 0)[0]
             if np.any(np.diff(indz) == 1):
@@ -656,17 +656,16 @@ class EMD:
 
             indzer = np.sort(np.append(indzer, indz))
 
-        # Finds local extrema
-        d = S2 - S1
-        d1, d2 = d[:-1], d[1:]
-        ind = np.nonzero(d1 * d2 < 0)[0]
-        d1_ind = d1[ind]
-        indmin = ind[d1_ind < 0] + 1
-        indmax = ind[d1_ind > 0] + 1
+        # Compare adjacent samples directly. Differences can wrap for
+        # integer signals, and products of slopes can underflow to zero.
+        rising = S2 > S1
+        falling = S2 < S1
+        indmin = np.nonzero(falling[:-1] & rising[1:])[0] + 1
+        indmax = np.nonzero(rising[:-1] & falling[1:])[0] + 1
 
         # When two or more points have the same value (flat plateaus)
-        if not d.all():
-            bad = d == 0
+        bad = S2 == S1
+        if bad.any():
             dd = np.diff(np.concatenate(([0], bad, [0])))
             debs = np.nonzero(dd == 1)[0]
             fins = np.nonzero(dd == -1)[0]
@@ -690,14 +689,12 @@ class EMD:
                     )
 
             if len(debs) > 0:
-                d_before = d[debs - 1]
-                d_after = d[fins]
                 midpoints = np.round((fins + debs) / 2.0).astype(np.intp)
 
                 # Maxima: rising before plateau, falling after
-                max_mask = (d_before > 0) & (d_after < 0)
+                max_mask = rising[debs - 1] & falling[fins]
                 # Minima: falling before plateau, rising after
-                min_mask = (d_before < 0) & (d_after > 0)
+                min_mask = falling[debs - 1] & rising[fins]
 
                 if np.any(max_mask):
                     indmax = np.sort(np.concatenate([indmax, midpoints[max_mask]]))
