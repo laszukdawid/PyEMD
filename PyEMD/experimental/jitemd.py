@@ -74,7 +74,7 @@ class JitEMD:
             config=self.config,
         )
         self.imfs = imfs[:-1, :]
-        self.residue = imfs[-1:, :]
+        self.residue = imfs[-1]
         return imfs
 
     def __call__(self, s, t, max_imf=-1):
