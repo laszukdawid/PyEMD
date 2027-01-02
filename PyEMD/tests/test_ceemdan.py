@@ -207,25 +207,85 @@ class CEEMDANTest(unittest.TestCase):
 
     def test_ceemdan_copy_and_pickle_reuse(self):
         signal = np.sin(np.linspace(0, 6 * np.pi, 64))
+        reference = CEEMDAN(trials=3, parallel=False, seed=13)
+        ref_results = [reference(signal, max_imf=2) for _ in range(3)]
+
+        cold_ref_noise = CEEMDAN(trials=3, parallel=False, seed=13).generate_noise(1.0, 5)
+        warm_ref = CEEMDAN(trials=3, parallel=False, seed=13)
+        warm_ref(signal, max_imf=2)
+        warm_ref_imfs, warm_ref_res = warm_ref.get_imfs_and_residue()
+        warm_ref_noise = warm_ref.generate_noise(1.0, 5)
+
+        roundtrips = (
+            ("deepcopy", copy.deepcopy),
+            ("pickle", lambda obj: pickle.loads(pickle.dumps(obj))),
+        )
         for parallel in (False, True):
             for warm in (False, True):
-                for roundtrip in (copy.deepcopy, lambda obj: pickle.loads(pickle.dumps(obj))):
-                    with self.subTest(parallel=parallel, warm=warm, roundtrip=roundtrip):
+                expected_results = ref_results[1:3] if warm else ref_results[:2]
+                expected_orig_noise = warm_ref_noise if warm else cold_ref_noise
+                for roundtrip_name, roundtrip in roundtrips:
+                    with self.subTest(parallel=parallel, warm=warm, roundtrip=roundtrip_name):
                         original = CEEMDAN(trials=3, parallel=parallel, seed=13)
                         if parallel:
                             original.processes = 2
                         if warm:
                             original(signal, max_imf=2)
+
                         cloned = roundtrip(original)
+                        self.assertIsNone(cloned._pool)
+                        self.assertEqual(cloned.all_noise_EMD, [])
+                        self.assertIsNot(cloned.all_noise_EMD, original.all_noise_EMD)
+
                         if warm:
                             for a, b in zip(cloned.get_imfs_and_residue(), original.get_imfs_and_residue()):
                                 np.testing.assert_array_equal(a, b)
-                        for _ in range(2):
+                        else:
+                            with self.assertRaises(ValueError):
+                                cloned.get_imfs_and_residue()
+
+                        for expected in expected_results:
                             result = cloned(signal, max_imf=2)
-                            np.testing.assert_array_equal(result, original(signal, max_imf=2))
+                            np.testing.assert_array_equal(result, expected)
                             np.testing.assert_allclose(np.sum(result, axis=0), signal, atol=1e-12)
+
                         self.assertIsNone(cloned._pool)
                         self.assertEqual(cloned.all_noise_EMD, [])
+                        np.testing.assert_array_equal(original.generate_noise(1.0, 5), expected_orig_noise)
+                        if warm:
+                            orig_imfs, orig_res = original.get_imfs_and_residue()
+                            np.testing.assert_array_equal(orig_imfs, warm_ref_imfs)
+                            np.testing.assert_array_equal(orig_res, warm_ref_res)
+
+    def test_ceemdan_shallow_copy_and_stale_setstate(self):
+        signal = np.sin(np.linspace(0, 6 * np.pi, 64))
+        original = CEEMDAN(trials=3, parallel=False, seed=13)
+
+        shallow = copy.copy(original)
+        self.assertIsNone(shallow._pool)
+        self.assertEqual(shallow.all_noise_EMD, [])
+        self.assertIsNot(shallow.all_noise_EMD, original.all_noise_EMD)
+        result = shallow(signal, max_imf=2)
+        np.testing.assert_allclose(np.sum(result, axis=0), signal, atol=1e-12)
+        self.assertIsNone(shallow._pool)
+        self.assertEqual(shallow.all_noise_EMD, [])
+
+        # Constant signal returns early before pool/noise setup; restored attributes must remain intact.
+        cloned_const = copy.deepcopy(CEEMDAN(trials=3, parallel=False, seed=13))
+        cloned_const(np.full(64, 5.0))
+        self.assertIsNone(cloned_const._pool)
+        self.assertEqual(cloned_const.all_noise_EMD, [])
+
+        # Stale runtime keys in an externally supplied/legacy state dict must be reset.
+        state = CEEMDAN(trials=3, parallel=False, seed=13).__getstate__()
+        state["_pool"] = object()
+        state["all_noise_EMD"] = [np.zeros((1, 4))]
+        restored = CEEMDAN.__new__(CEEMDAN)
+        restored.__setstate__(state)
+        self.assertIsNone(restored._pool)
+        self.assertEqual(restored.all_noise_EMD, [])
+        restored_result = restored(signal, max_imf=2)
+        np.testing.assert_allclose(np.sum(restored_result, axis=0), signal, atol=1e-12)
 
     def test_ceemdan_constant_signal_no_nan(self):
         S = np.full(100, 5.0)
