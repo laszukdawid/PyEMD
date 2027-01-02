@@ -660,18 +660,11 @@ class EMD:
         S1, S2 = S[:-1], S[1:]
         rising = S2 > S1
         falling = S2 < S1
-        if (rising | falling).all():
-            # Strictly monotone steps (no flat plateaus or NaNs): every flip in `rising`
-            # is a strict extremum.
-            ind = np.nonzero(rising[:-1] != rising[1:])[0]
-            rising_ind = rising[ind]
-            indmax = ind[rising_ind] + 1
-            indmin = ind[~rising_ind] + 1
-        else:
-            indmin = np.nonzero(falling[:-1] & rising[1:])[0] + 1
-            indmax = np.nonzero(rising[:-1] & falling[1:])[0] + 1
+        indmin = np.nonzero(falling[:-1] & rising[1:])[0] + 1
+        indmax = np.nonzero(rising[:-1] & falling[1:])[0] + 1
 
-            # When two or more points have the same value (flat plateaus)
+        # When two or more points have the same value (flat plateaus)
+        if not (rising | falling).all():
             bad = S2 == S1
             if bad.any():
                 dd = np.diff(np.concatenate(([0], bad, [0])))

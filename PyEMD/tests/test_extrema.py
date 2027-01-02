@@ -121,12 +121,18 @@ class ExtremaTest(unittest.TestCase):
                 self.assertEqual(imfs.dtype, dtype)
 
     def test_extrema_nan_inf_and_signed_zero_handling(self):
-        # NaN must not create spurious crossings or extrema via the fast path.
+        # NaN must not create spurious crossings or extrema via the fast path,
+        # and crossing indices stay integer when no consecutive zero-run occurs.
         s_nan = np.array([-1.0, np.nan, 1.0, -1.0, 2.0, -1.0])
-        maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s_nan.size, dtype=float), s_nan)
-        np.testing.assert_array_equal(maxima, [4.0])
-        np.testing.assert_array_equal(minima, [3.0])
-        np.testing.assert_array_equal(crossings, [2, 3, 4])
+        t_nan = np.arange(s_nan.size, dtype=float)
+        for method in ("simple", "parabol"):
+            with self.subTest(case="nan_gap", method=method):
+                maxima, _, minima, _, crossings = EMD(extrema_detection=method).find_extrema(t_nan, s_nan)
+                np.testing.assert_array_equal(crossings, [2, 3, 4])
+                self.assertTrue(np.issubdtype(crossings.dtype, np.integer))
+                if method == "simple":
+                    np.testing.assert_array_equal(maxima, [4.0])
+                    np.testing.assert_array_equal(minima, [3.0])
 
         # Infinite plateaus avoid inf - inf = nan and still resolve to their midpoint.
         s_inf = np.array([0.0, np.inf, np.inf, 0.0, -np.inf, -np.inf, 0.0])
@@ -134,14 +140,27 @@ class ExtremaTest(unittest.TestCase):
         np.testing.assert_array_equal(maxima, [2.0])
         np.testing.assert_array_equal(minima, [4.0])
         np.testing.assert_array_equal(crossings, [0, 3, 6])
+        self.assertTrue(np.issubdtype(crossings.dtype, np.integer))
 
-        # Signed -0.0 is treated identically to +0.0 across both detectors.
-        s_zero = np.array([1.0, -0.0, 0.0, -1.0])
+        # Signed -0.0 and NaN gaps across both detectors: integer dtype without a zero-run,
+        # floating-point ties-to-even midpoints when a consecutive zero-run is present.
+        s_single_zero = np.array([-1.0, np.nan, 1.0, -0.0, -1.0])
+        s_zero_even_up = np.array([1.0, -0.0, 0.0, -1.0])
+        s_combo = np.array([-1.0, np.nan, 1.0, -1.0, -0.0, 0.0, 1.0])
         for method in ("simple", "parabol"):
-            with self.subTest(method=method):
-                emd = EMD(extrema_detection=method)
-                _, _, _, _, crossings = emd.find_extrema(np.arange(s_zero.size, dtype=float), s_zero)
+            emd = EMD(extrema_detection=method)
+            with self.subTest(case="single_signed_zero", method=method):
+                _, _, _, _, crossings = emd.find_extrema(np.arange(s_single_zero.size, dtype=float), s_single_zero)
+                np.testing.assert_array_equal(crossings, [3])
+                self.assertTrue(np.issubdtype(crossings.dtype, np.integer))
+            with self.subTest(case="zero_run_1_5", method=method):
+                _, _, _, _, crossings = emd.find_extrema(np.arange(s_zero_even_up.size, dtype=float), s_zero_even_up)
                 np.testing.assert_array_equal(crossings, [2.0])
+                self.assertTrue(np.issubdtype(crossings.dtype, np.floating))
+            with self.subTest(case="nan_flip_and_zero_run_4_5", method=method):
+                _, _, _, _, crossings = emd.find_extrema(np.arange(s_combo.size, dtype=float), s_combo)
+                np.testing.assert_array_equal(crossings, [2.0, 4.0])
+                self.assertTrue(np.issubdtype(crossings.dtype, np.floating))
 
     def test_extrema_short_and_empty_inputs(self):
         emd = EMD(extrema_detection="simple")
