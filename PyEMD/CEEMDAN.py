@@ -159,6 +159,11 @@ class CEEMDAN:
             self_dict.pop(key, None)
         return self_dict
 
+    def __setstate__(self, state: Dict) -> None:
+        self.__dict__.update(state)
+        self._pool = None
+        self.all_noise_EMD = []
+
     def generate_noise(self, scale: float, size: Union[int, Sequence[int]]) -> np.ndarray:
         """
         Generate noise with specified parameters.

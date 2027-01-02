@@ -1,3 +1,5 @@
+import copy
+import pickle
 import unittest
 
 import numpy as np
@@ -202,6 +204,28 @@ class CEEMDANTest(unittest.TestCase):
         ceemdan = CEEMDAN()
         with self.assertRaises(ValueError):
             _, _ = ceemdan.get_imfs_and_residue()
+
+    def test_ceemdan_copy_and_pickle_reuse(self):
+        signal = np.sin(np.linspace(0, 6 * np.pi, 64))
+        for parallel in (False, True):
+            for warm in (False, True):
+                for roundtrip in (copy.deepcopy, lambda obj: pickle.loads(pickle.dumps(obj))):
+                    with self.subTest(parallel=parallel, warm=warm, roundtrip=roundtrip):
+                        original = CEEMDAN(trials=3, parallel=parallel, seed=13)
+                        if parallel:
+                            original.processes = 2
+                        if warm:
+                            original(signal, max_imf=2)
+                        cloned = roundtrip(original)
+                        if warm:
+                            for a, b in zip(cloned.get_imfs_and_residue(), original.get_imfs_and_residue()):
+                                np.testing.assert_array_equal(a, b)
+                        for _ in range(2):
+                            result = cloned(signal, max_imf=2)
+                            np.testing.assert_array_equal(result, original(signal, max_imf=2))
+                            np.testing.assert_allclose(np.sum(result, axis=0), signal, atol=1e-12)
+                        self.assertIsNone(cloned._pool)
+                        self.assertEqual(cloned.all_noise_EMD, [])
 
     def test_ceemdan_constant_signal_no_nan(self):
         S = np.full(100, 5.0)
