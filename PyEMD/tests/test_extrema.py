@@ -85,6 +85,79 @@ class ExtremaTest(unittest.TestCase):
                 np.testing.assert_allclose(maxima, [1])
                 np.testing.assert_array_equal(crossings, [0, 1])
 
+    def test_large_amplitude_and_wide_integer_extrema_no_overflow(self):
+        # Large float amplitudes must not trigger multiply overflow warnings.
+        s_large = np.array([-1e200, 1e200, -1e200])
+        with np.errstate(over="raise"):
+            maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s_large.size, dtype=float), s_large)
+        np.testing.assert_array_equal(maxima, [1.0])
+        np.testing.assert_array_equal(minima, [])
+        np.testing.assert_array_equal(crossings, [0, 1])
+
+        s_i64 = np.array([-5 * 10**18, 5 * 10**18, -5 * 10**18], dtype=np.int64)
+        maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s_i64.size), s_i64)
+        np.testing.assert_array_equal(maxima, [1])
+        np.testing.assert_array_equal(minima, [])
+        np.testing.assert_array_equal(crossings, [0, 1])
+
+        s_u64 = np.array([10**19, 0, 10**19, 10**19, 0], dtype=np.uint64)
+        maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s_u64.size), s_u64)
+        np.testing.assert_array_equal(maxima, [2])
+        np.testing.assert_array_equal(minima, [1])
+        np.testing.assert_array_equal(crossings, [1, 4])
+
+    def test_low_precision_small_amplitude_emd(self):
+        for dtype, amp in ((np.float16, 1e-3), (np.float32, 1e-23)):
+            with self.subTest(dtype=dtype.__name__):
+                t = np.linspace(0, 1, 100, dtype=dtype)
+                s = (amp * (np.sin(10 * np.pi * t) + 0.5 * np.cos(4 * np.pi * t))).astype(dtype)
+                emd = EMD(range_thr=0.0, total_power_thr=0.0, FIXE=2)
+                maxima, _, minima, _, crossings = emd.find_extrema(t, s)
+                self.assertGreater(len(maxima), 2)
+                self.assertGreater(len(minima), 2)
+                self.assertGreater(len(crossings), 4)
+                imfs = emd(s, t, max_imf=2)
+                self.assertGreaterEqual(imfs.shape[0], 2)
+                self.assertEqual(imfs.dtype, dtype)
+
+    def test_extrema_nan_inf_and_signed_zero_handling(self):
+        # NaN must not create spurious crossings or extrema via the fast path.
+        s_nan = np.array([-1.0, np.nan, 1.0, -1.0, 2.0, -1.0])
+        maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s_nan.size, dtype=float), s_nan)
+        np.testing.assert_array_equal(maxima, [4.0])
+        np.testing.assert_array_equal(minima, [3.0])
+        np.testing.assert_array_equal(crossings, [2, 3, 4])
+
+        # Infinite plateaus avoid inf - inf = nan and still resolve to their midpoint.
+        s_inf = np.array([0.0, np.inf, np.inf, 0.0, -np.inf, -np.inf, 0.0])
+        maxima, _, minima, _, crossings = EMD().find_extrema(np.arange(s_inf.size, dtype=float), s_inf)
+        np.testing.assert_array_equal(maxima, [2.0])
+        np.testing.assert_array_equal(minima, [4.0])
+        np.testing.assert_array_equal(crossings, [0, 3, 6])
+
+        # Signed -0.0 is treated identically to +0.0 across both detectors.
+        s_zero = np.array([1.0, -0.0, 0.0, -1.0])
+        for method in ("simple", "parabol"):
+            with self.subTest(method=method):
+                emd = EMD(extrema_detection=method)
+                _, _, _, _, crossings = emd.find_extrema(np.arange(s_zero.size, dtype=float), s_zero)
+                np.testing.assert_array_equal(crossings, [2.0])
+
+    def test_extrema_short_and_empty_inputs(self):
+        emd = EMD(extrema_detection="simple")
+        for s, expected_crossings in (
+            (np.array([], dtype=float), []),
+            (np.array([5.0]), []),
+            (np.array([0.0]), [0]),
+            (np.array([-1.0, 1.0]), [0]),
+            (np.array([1.0, 1.0]), []),
+        ):
+            with self.subTest(size=s.size, values=s.tolist()):
+                maxima, _, minima, _, crossings = emd.find_extrema(np.arange(s.size, dtype=float), s)
+                self.assertEqual(maxima.size, 0)
+                self.assertEqual(minima.size, 0)
+                np.testing.assert_array_equal(crossings, expected_crossings)
+
     def test_find_extrema_simple_repeat(self):
         r"""
         Test what happens in /^^\ situation, i.e.
