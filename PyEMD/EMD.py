@@ -573,6 +573,27 @@ class EMD:
         else:
             raise ValueError("Incorrect extrema detection type. Please try: 'simple' or 'parabol'.")
 
+    @staticmethod
+    def _find_zero_crossings(S: np.ndarray) -> np.ndarray:
+        neg = S < 0
+        pos = S > 0
+        if (neg | pos).all():
+            return np.nonzero(neg[:-1] != neg[1:])[0]
+
+        indzer = np.nonzero((neg[:-1] & pos[1:]) | (pos[:-1] & neg[1:]))[0]
+        if not S.all():
+            indz = np.nonzero(S == 0)[0]
+            if np.any(np.diff(indz) == 1):
+                zer = S == 0
+                dz = np.diff(np.concatenate(([0], zer, [0])))
+                debz = np.nonzero(dz == 1)[0]
+                finz = np.nonzero(dz == -1)[0] - 1
+                indz = np.round((debz + finz) / 2.0)
+
+            indzer = np.sort(np.append(indzer, indz))
+
+        return indzer
+
     def _find_extrema_parabol(self, T: np.ndarray, S: np.ndarray) -> FindExtremaOutput:
         """
         Performs parabol estimation of extremum, i.e. an extremum is a peak
@@ -582,18 +603,7 @@ class EMD:
         See :meth:`EMD.find_extrema()`.
         """
         # Finds indexes of zero-crossings
-        S1, S2 = S[:-1], S[1:]
-        indzer = np.nonzero(((S1 < 0) & (S2 > 0)) | ((S1 > 0) & (S2 < 0)))[0]
-        if np.any(S == 0):
-            indz = np.nonzero(S == 0)[0]
-            if np.any(np.diff(indz) == 1):
-                zer = S == 0
-                dz = np.diff(np.append(np.append(0, zer), 0))
-                debz = np.nonzero(dz == 1)[0]
-                finz = np.nonzero(dz == -1)[0] - 1
-                indz = np.round((debz + finz) / 2.0)
-
-            indzer = np.sort(np.append(indzer, indz))
+        indzer = self._find_zero_crossings(S)
 
         dt = float(T[1] - T[0])
         scale = 2.0 * dt * dt
@@ -643,63 +653,54 @@ class EMD:
         """
 
         # Finds indexes of zero-crossings
-        S1, S2 = S[:-1], S[1:]
-        indzer = np.nonzero(((S1 < 0) & (S2 > 0)) | ((S1 > 0) & (S2 < 0)))[0]
-        if not S.all():
-            indz = np.nonzero(S == 0)[0]
-            if np.any(np.diff(indz) == 1):
-                zer = S == 0
-                dz = np.diff(np.concatenate(([0], zer, [0])))
-                debz = np.nonzero(dz == 1)[0]
-                finz = np.nonzero(dz == -1)[0] - 1
-                indz = np.round((debz + finz) / 2.0)
-
-            indzer = np.sort(np.append(indzer, indz))
+        indzer = EMD._find_zero_crossings(S)
 
         # Compare adjacent samples directly. Differences can wrap for
         # integer signals, and products of slopes can underflow to zero.
+        S1, S2 = S[:-1], S[1:]
         rising = S2 > S1
         falling = S2 < S1
         indmin = np.nonzero(falling[:-1] & rising[1:])[0] + 1
         indmax = np.nonzero(rising[:-1] & falling[1:])[0] + 1
 
         # When two or more points have the same value (flat plateaus)
-        bad = S2 == S1
-        if bad.any():
-            dd = np.diff(np.concatenate(([0], bad, [0])))
-            debs = np.nonzero(dd == 1)[0]
-            fins = np.nonzero(dd == -1)[0]
+        if not (rising | falling).all():
+            bad = S2 == S1
+            if bad.any():
+                dd = np.diff(np.concatenate(([0], bad, [0])))
+                debs = np.nonzero(dd == 1)[0]
+                fins = np.nonzero(dd == -1)[0]
 
-            if len(debs) > 0 and debs[0] == 0:
-                if len(debs) > 1:
-                    debs, fins = debs[1:], fins[1:]
-                else:
-                    debs, fins = (
-                        np.array([], dtype=np.intp),
-                        np.array([], dtype=np.intp),
-                    )
+                if len(debs) > 0 and debs[0] == 0:
+                    if len(debs) > 1:
+                        debs, fins = debs[1:], fins[1:]
+                    else:
+                        debs, fins = (
+                            np.array([], dtype=np.intp),
+                            np.array([], dtype=np.intp),
+                        )
 
-            if len(debs) > 0 and fins[-1] == len(S) - 1:
-                if len(debs) > 1:
-                    debs, fins = debs[:-1], fins[:-1]
-                else:
-                    debs, fins = (
-                        np.array([], dtype=np.intp),
-                        np.array([], dtype=np.intp),
-                    )
+                if len(debs) > 0 and fins[-1] == len(S) - 1:
+                    if len(debs) > 1:
+                        debs, fins = debs[:-1], fins[:-1]
+                    else:
+                        debs, fins = (
+                            np.array([], dtype=np.intp),
+                            np.array([], dtype=np.intp),
+                        )
 
-            if len(debs) > 0:
-                midpoints = np.round((fins + debs) / 2.0).astype(np.intp)
+                if len(debs) > 0:
+                    midpoints = np.round((fins + debs) / 2.0).astype(np.intp)
 
-                # Maxima: rising before plateau, falling after
-                max_mask = rising[debs - 1] & falling[fins]
-                # Minima: falling before plateau, rising after
-                min_mask = falling[debs - 1] & rising[fins]
+                    # Maxima: rising before plateau, falling after
+                    max_mask = rising[debs - 1] & falling[fins]
+                    # Minima: falling before plateau, rising after
+                    min_mask = falling[debs - 1] & rising[fins]
 
-                if np.any(max_mask):
-                    indmax = np.sort(np.concatenate([indmax, midpoints[max_mask]]))
-                if np.any(min_mask):
-                    indmin = np.sort(np.concatenate([indmin, midpoints[min_mask]]))
+                    if np.any(max_mask):
+                        indmax = np.sort(np.concatenate([indmax, midpoints[max_mask]]))
+                    if np.any(min_mask):
+                        indmin = np.sort(np.concatenate([indmin, midpoints[min_mask]]))
 
         local_max_pos = T[indmax]
         local_max_val = S[indmax]
